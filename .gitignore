@@ -1,18 +1,42 @@
-# .NET build output
+# --- .NET build artifacts -------------------------------------------------
 [Bb]in/
 [Oo]bj/
 *.user
 .vs/
+TestResults/
+*.trx
+coverage*.xml
 
-# Android build cache and products (APK is distributed separately)
+# --- Android build artifacts ---------------------------------------------
+# Local build cache (downloads, SDL2 build, work dir), generated APK/AAB
+# and signing material must never be committed; the APK is a CI artifact.
 .android-build/
 dist/
+build/
+.gradle/
+.cxx/
+.externalNativeBuild/
+captures/
 *.apk
 *.apks
+*.aab
 local.properties
-.externalNativeBuild/
-.cxx/
 
-# Miscellaneous
+# Signing keys / secrets (CI uses its own ephemeral debug keystore)
+*.keystore
+*.jks
+*.p12
+
+# --- Local caches and temporary files ------------------------------------
 *.log
+*.tmp
+*.temp
+*~
 .DS_Store
+Thumbs.db
+.idea/
+*.iml
+
+# NOTE: deliberately NOT ignored — all sources:
+#   S2HD/, SonicOrca*/, android/ (Java + native C + res + manifest),
+#   android/build-apk.sh, android/tools/, .github/workflows/

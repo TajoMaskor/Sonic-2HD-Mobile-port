@@ -122,7 +122,7 @@ public class MainActivity extends SDLActivity {
     private void prepareGameFilesSkeleton() throws IOException {
         File ext = getExternalFilesDir(null);
         File root = ext != null ? new File(ext, "S2HD")
-                : new File("/sdcard/Android/data/com.sonicorca.s2hd/files/S2HD");
+                : new File(getFilesDir(), "S2HD");
         String[] subdirs = {"data", "mods", "shaders"};
         for (String sub : subdirs) {
             File d = new File(root, sub);

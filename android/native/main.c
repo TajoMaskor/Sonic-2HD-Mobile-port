@@ -158,7 +158,7 @@ int SDL_main(int argc, char **argv) {
 
     char dataDir[1024] = "";
     if (externalPath && externalPath[0]) snprintf(dataDir, sizeof(dataDir), "%s/S2HD", externalPath);
-    else snprintf(dataDir, sizeof(dataDir), "/sdcard/Android/data/com.sonicorca.s2hd/files/S2HD");
+    else snprintf(dataDir, sizeof(dataDir), "%s/S2HD", internalPath ? internalPath : ".");
     setenv("S2HD_DATA_DIR", dataDir, 1);
 
     void *mono = NULL;

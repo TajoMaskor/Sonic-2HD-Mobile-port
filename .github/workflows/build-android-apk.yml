@@ -1,0 +1,82 @@
+name: Build Android APK
+
+# Builds the signed arm64-v8a APK (dist/S2HD-android-arm64.apk) and uploads
+# it as a GitHub Actions artifact. The build is driven entirely by
+# android/build-apk.sh, which resolves JAVA_HOME, the Android SDK
+# build-tools and the NDK clang from the runner environment — no
+# host-specific paths are assumed.
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-apk:
+    name: Build S2HD-android-arm64.apk (arm64-v8a)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+
+    env:
+      # Consumed by android/build-apk.sh (its android.jar download is then skipped)
+      ANDROID_JAR: ${{ env.ANDROID_HOME }}/platforms/android-35/android.jar
+      ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/27.2.12479018
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Set up Android SDK (platform 35, build-tools, NDK)
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ninja-build cmake zip unzip
+
+      - name: Cache build downloads (Mono pack, SDL sources, platform)
+        uses: actions/cache@v4
+        with:
+          path: .android-build/downloads
+          key: s2hd-android-deps-${{ hashFiles('android/build-apk.sh') }}
+          restore-keys: |
+            s2hd-android-deps-
+
+      - name: Build signed APK (arm64-v8a)
+        run: bash android/build-apk.sh
+
+      - name: Verify APK contents
+        run: |
+          test -f dist/S2HD-android-arm64.apk
+          apksigner verify dist/S2HD-android-arm64.apk
+          aapt2 dump badging dist/S2HD-android-arm64.apk | head -n 12
+          unzip -l dist/S2HD-android-arm64.apk | grep -E 'lib/arm64-v8a/lib(SDL2|main|monosgen)\.so|classes\.dex'
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: S2HD-android-arm64-apk
+          path: dist/S2HD-android-arm64.apk
+          if-no-files-found: error
+          retention-days: 30

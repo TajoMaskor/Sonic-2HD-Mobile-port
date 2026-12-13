@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Minimal zipalign replacement (the `zipalign` binary is not packaged for
-Termux/aarch64): rewrite a zip aligning every entry's data offset to the
-given boundary (default 4), as required for APK entries."""
+"""Minimal zipalign replacement (the `zipalign` binary is not present on
+every host): rewrite a zip aligning every entry's data offset to the given
+boundary (default 4), as required for APK entries."""
 import os
 import struct
 import sys

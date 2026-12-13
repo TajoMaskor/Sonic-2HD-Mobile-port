@@ -69,7 +69,7 @@ namespace SonicOrca
         // original S2HD release). Look for a "data" subfolder in every
         // candidate root (see Program.GetDataRootCandidates); on Android the
         // primary place is the app external files dir:
-        // /sdcard/Android/data/com.sonicorca.s2hd/files/S2HD/data
+        // (app external-files S2HD folder, exported as S2HD_DATA_DIR by the native host)
         bool loadedData = false;
         foreach (string root in Program.GetDataRootCandidates())
         {

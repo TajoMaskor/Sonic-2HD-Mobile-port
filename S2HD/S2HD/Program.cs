@@ -36,13 +36,17 @@ namespace S2HD
             return fromEnv;
           if (OperatingSystem.IsAndroid())
           {
-            // Internal storage next to the managed assemblies (files/managed -> files/S2HD)
-            // is always writable for the app; fall back to external app files dir.
-            string external = "/sdcard/Android/data/com.sonicorca.s2hd/files/S2HD-user";
+            // Internal storage next to the managed assemblies (files/managed ->
+            // files/S2HD-user) is always writable for the app. No absolute
+            // device paths are assumed: everything is derived from the entry
+            // assembly location (or the S2HD_DATA_DIR env set by the native host).
             string entryDir = Path.GetDirectoryName(Assembly.GetEntryAssembly()?.Location ?? string.Empty);
-            string internalUser = (!string.IsNullOrEmpty(entryDir) ? Path.Combine(entryDir, "..", "S2HD-user") : external);
-            try { return Directory.Exists(Path.GetDirectoryName(internalUser)) || true ? internalUser : external; }
-            catch { return external; }
+            if (!string.IsNullOrEmpty(entryDir))
+              return Path.GetFullPath(Path.Combine(entryDir, "..", "S2HD-user"));
+            string dataDir = Environment.GetEnvironmentVariable("S2HD_DATA_DIR");
+            if (!string.IsNullOrEmpty(dataDir))
+              return Path.GetFullPath(Path.Combine(dataDir, "..", "S2HD-user"));
+            return Path.Combine(AppContext.BaseDirectory, "S2HD-user");
           }
           return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Personal), "SonicOrca");
         }
@@ -52,29 +56,28 @@ namespace S2HD
       /// Candidate roots that may contain the original game files
       /// (a &lt;root&gt;/data directory with *.dat resource files, an optional
       /// &lt;root&gt;/mods directory and a &lt;root&gt;/shaders directory).
-      /// On Android the read-only APK directory is never used for these files;
-      /// the user places a copy of the original S2HD release folder here:
-      /// /sdcard/Android/data/com.sonicorca.s2hd/files/S2HD
+      /// On Android the read-only APK directory is never used for these files.
+      /// The native host (libmain.so) exports S2HD_DATA_DIR pointing at the
+      /// app external-files "S2HD" folder (created by MainActivity), where the
+      /// user places a copy of the original S2HD release folder. Entry-assembly
+      /// relative candidates (internal files/S2HD) work without any absolute
+      /// device path.
       /// </summary>
       public static IReadOnlyList<string> GetDataRootCandidates()
       {
         List<string> candidates = new List<string>();
         string fromEnv = Environment.GetEnvironmentVariable("S2HD_DATA_DIR");
         if (!string.IsNullOrEmpty(fromEnv))
+        {
           candidates.Add(fromEnv);
+          candidates.Add(Path.Combine(fromEnv, ".."));
+        }
         string entryDir = Path.GetDirectoryName(Assembly.GetEntryAssembly()?.Location ?? string.Empty);
         if (!string.IsNullOrEmpty(entryDir))
         {
           candidates.Add(entryDir);
           candidates.Add(Path.Combine(entryDir, "..", "S2HD"));
           candidates.Add(Path.Combine(entryDir, ".."));
-        }
-        if (OperatingSystem.IsAndroid())
-        {
-          candidates.Add("/sdcard/Android/data/com.sonicorca.s2hd/files/S2HD");
-          candidates.Add("/storage/emulated/0/Android/data/com.sonicorca.s2hd/files/S2HD");
-          candidates.Add("/sdcard/Android/data/com.sonicorca.s2hd/files");
-          candidates.Add("/storage/emulated/0/Android/data/com.sonicorca.s2hd/files");
         }
         candidates.Add(AppContext.BaseDirectory);
         candidates.Add(Directory.GetCurrentDirectory());

@@ -42,9 +42,6 @@ namespace SonicOrca.Graphics
           {
             Path.GetDirectoryName(Assembly.GetEntryAssembly().Location),
             Environment.GetEnvironmentVariable("S2HD_DATA_DIR"),
-            "/sdcard/Android/data/com.sonicorca.s2hd/files/S2HD",
-            "/storage/emulated/0/Android/data/com.sonicorca.s2hd/files/S2HD",
-            "/sdcard/Android/data/com.sonicorca.s2hd/files",
             AppContext.BaseDirectory,
             Directory.GetCurrentDirectory()
           };

@@ -1,19 +1,24 @@
 #!/usr/bin/env bash
 # Build the Sonic 2 HD Android APK (package com.sonicorca.s2hd, arm64-v8a).
 #
-# Pipeline (no .NET Android workload / Gradle required — the host here is a
-# Termux aarch64 device, for which the official workload is unavailable):
+# Pipeline (no .NET Android workload / Gradle required, so the same script
+# runs on a local aarch64 host with an Android-target clang and on a standard
+# x86_64 Linux CI runner with the Android NDK installed):
 #   1. dotnet build the game + SonicOrca.* libraries (net10.0, Release)
 #   2. fetch the net10.0 Mono runtime pack for android-arm64 (NuGet)
 #   3. build SDL2 2.32 for Android (video=android/EGL GLES, audio=OpenSLES/AAudio)
-#      with CMake + Termux clang (target aarch64-linux-android24)
+#      with CMake + clang (target aarch64-linux-android24; the NDK clang is
+#      used automatically when ANDROID_NDK_HOME/a NDK under ANDROID_HOME exists)
 #   4. build libmain.so — SDL_main host that embeds Mono and calls
 #      S2HD.Program.Main
 #   5. compile SDLActivity + MainActivity + TouchOverlayView, dex with d8
 #   6. package with aapt2, align (tools/zipalign.py), sign with apksigner
 #
-# Output: dist/S2HD-android-arm64.apk (also copied to ~/storage/downloads
-# when that directory exists). Set FORCE_REBUILD=1 to force SDL2 rebuild.
+# Tool resolution honouring the environment (all optional):
+#   JAVA_HOME (or javac on PATH), ANDROID_HOME/ANDROID_SDK_ROOT (build-tools
+#   aapt2/d8/apksigner), ANDROID_NDK_HOME (clang/ar for android24 arm64),
+#   ANDROID_JAR (falls back to downloading the SDK platform android.jar).
+# Output: dist/S2HD-android-arm64.apk. Set FORCE_REBUILD=1 to force SDL2 rebuild.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -23,9 +28,51 @@ WORK="$BUILD/work"
 DIST="$ROOT/dist"
 mkdir -p "$DL" "$WORK/lib/arm64-v8a" "$WORK/assets/managed" "$DIST" "$BUILD/sdl-build"
 
-export JAVA_HOME="${JAVA_HOME:-$PREFIX/lib/jvm/java-21-openjdk}"
 SDL_SRC="$DL/SDL2-src"
 SDL_BUILD="$BUILD/build-sdl"
+
+# --- Tool resolution (host-agnostic) ---------------------------------------
+# JAVA_HOME: respect the environment (CI setup-java), else derive it from the
+# javac on PATH, else fall back to conventional JDK locations.
+if [ -z "${JAVA_HOME:-}" ]; then
+  if command -v javac >/dev/null 2>&1; then
+    JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"
+  elif [ -d /usr/lib/jvm/java-21-openjdk ]; then
+    JAVA_HOME=/usr/lib/jvm/java-21-openjdk
+  elif ls /usr/lib/jvm/*21* >/dev/null 2>&1; then
+    JAVA_HOME="$(ls -d /usr/lib/jvm/*21* | sort -V | tail -n 1)"
+  else
+    echo "ERROR: JAVA_HOME not set and no javac on PATH" >&2; exit 1
+  fi
+fi
+export JAVA_HOME
+export PATH="$JAVA_HOME/bin:$PATH"
+
+# Android SDK build-tools (aapt2/d8/apksigner) when an SDK is present.
+SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+if [ -n "$SDK_ROOT" ]; then
+  for bt in $(ls -d "$SDK_ROOT"/build-tools/*/ 2>/dev/null | sort -V); do
+    export PATH="$bt:$PATH"
+  done
+fi
+
+# C compiler for aarch64-linux-android24: prefer the NDK clang when an NDK is
+# installed; otherwise plain clang (correct on hosts whose clang already
+# targets Android, e.g. Termux).
+CLANG="${CLANG:-clang}"
+AR_BIN="${AR:-ar}"
+NDK_ROOT="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}"
+if [ -z "$NDK_ROOT" ] && [ -n "$SDK_ROOT" ]; then
+  NDK_ROOT="$(ls -d "$SDK_ROOT"/ndk/* 2>/dev/null | sort -V | tail -n 1)"
+fi
+if [ -n "$NDK_ROOT" ]; then
+  NDK_BIN="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
+  if [ -x "$NDK_BIN/aarch64-linux-android24-clang" ]; then
+    CLANG="$NDK_BIN/aarch64-linux-android24-clang"
+    [ -x "$NDK_BIN/llvm-ar" ] && AR_BIN="$NDK_BIN/llvm-ar"
+    echo "Using NDK clang: $CLANG (root: $NDK_ROOT)"
+  fi
+fi
 
 echo "=== [1/8] dotnet build (net10.0, Release) ==="
 dotnet build "$ROOT/S2HD/S2HD.csproj" -c Release -p:Platform=x64
@@ -44,24 +91,29 @@ if [ ! -d "$SDL_SRC" ]; then
   git clone --depth 1 --branch release-2.32.x https://github.com/libsdl-org/SDL.git "$SDL_SRC"
 fi
 # Local stub for the one NDK source file SDL's CMake expects (cpu-features).
-clang -c "$ROOT/android/native/sdl-shim/glshim.c" -o "$BUILD/glshim.o"
-ar rcs "$BUILD/libglshim.a" "$BUILD/glshim.o"
-if [ ! -f "$SDL_BUILD/libSDL2.so.2.32.11" ] || [ "${FORCE_REBUILD:-0}" = "1" ]; then
+"$CLANG" -c "$ROOT/android/native/sdl-shim/glshim.c" -o "$BUILD/glshim.o"
+"$AR_BIN" rcs "$BUILD/libglshim.a" "$BUILD/glshim.o"
+# SDL patch version floats with the 2.32.x branch; discover the built library.
+sdl_lib_before="$(ls "$SDL_BUILD"/libSDL2.so.*.*.* 2>/dev/null | head -n 1 || true)"
+if [ -z "$sdl_lib_before" ] || [ "${FORCE_REBUILD:-0}" = "1" ]; then
   cmake -S "$SDL_SRC" -B "$SDL_BUILD" -G Ninja \
     -DANDROID=ON \
     -DANDROID_NDK="$ROOT/android/native/sdl-shim/fake-ndk" \
     -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_C_COMPILER="$CLANG" \
+    -DCMAKE_AR="$AR_BIN" \
     -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TESTS=OFF \
     -DSDL_VULKAN=OFF -DSDL_HIDAPI=OFF -DSDL_OPENGLES=ON -DSDL_SYSTEM_ICONV=OFF \
     -DCMAKE_C_FLAGS="-I$ROOT/android/native/sdl-shim/include -I$JAVA_HOME/include -I$JAVA_HOME/include/linux" \
     -DCMAKE_SHARED_LINKER_FLAGS="$BUILD/libglshim.a"
   cmake --build "$SDL_BUILD" -j4
 fi
-cp -f "$SDL_BUILD/libSDL2.so.2.32.11" "$WORK/lib/arm64-v8a/libSDL2.so"
+SDL_LIB="$(ls "$SDL_BUILD"/libSDL2.so.*.*.* | sort -V | tail -n 1)"
+cp -f "$SDL_LIB" "$WORK/lib/arm64-v8a/libSDL2.so"
 python3 "$ROOT/android/tools/patch_elf.py" "$WORK/lib/arm64-v8a/libSDL2.so"
 
 echo "=== [4/8] libmain.so (Mono host, SDL_main) ==="
-clang -O2 -fPIC -shared "$ROOT/android/native/main.c" -o "$WORK/lib/arm64-v8a/libmain.so" \
+"$CLANG" -O2 -fPIC -shared "$ROOT/android/native/main.c" -o "$WORK/lib/arm64-v8a/libmain.so" \
   -I"$SDL_BUILD/include/SDL2" -I"$SDL_BUILD/include-config-release/SDL2" \
   -I"$SDL_BUILD/include" -I"$SDL_BUILD/include-config-release" \
   -L"$SDL_BUILD" -lSDL2 -llog -landroid -ldl
@@ -89,9 +141,8 @@ echo "managed assets: $(ls "$WORK/assets/managed" | wc -l) dlls"
 echo "=== [6/8] Java: SDLActivity + MainActivity + touch overlay -> dex ==="
 ANDROID_JAR="${ANDROID_JAR:-}"
 if [ -z "$ANDROID_JAR" ]; then
-  # NOTE: /system/framework/framework.jar on modern Android contains no
-  # stub classes (only resources); the real compile-time android.jar comes
-  # from the SDK platform package.
+  # NOTE: a device framework.jar contains no stub classes (only resources);
+  # the real compile-time android.jar comes from the SDK platform package.
   ANDROID_JAR="$DL/android.jar"
   if [ ! -f "$ANDROID_JAR" ]; then
     curl -L -o "$DL/platform-35.zip" https://dl.google.com/android/repository/platform-35_r02.zip
@@ -142,10 +193,6 @@ OUT_APK="$DIST/S2HD-android-arm64.apk"
 apksigner sign --ks "$KEYSTORE" --ks-pass pass:android --key-pass pass:android \
   --out "$OUT_APK" "$WORK/aligned.apk"
 apksigner verify --print-certs "$OUT_APK" | head -n 5
-if [ -d "$HOME/storage/downloads" ]; then
-  cp -f "$OUT_APK" "$HOME/storage/downloads/S2HD-android-arm64.apk"
-  echo "also copied to ~/storage/downloads/S2HD-android-arm64.apk"
-fi
 echo "APK: $OUT_APK ($(du -h "$OUT_APK" | cut -f1))"
 aapt2 dump badging "$OUT_APK" | head -n 12
 unzip -l "$OUT_APK" | grep -E "lib/arm64-v8a|classes.dex|AndroidManifest|resources.arsc" | head -n 20
