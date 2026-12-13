@@ -358,21 +358,38 @@ echo "--- apk signature schemes ---"
 apksigner verify --verbose --print-certs "$OUT_APK" | grep -E "Verifies|Verified using|Signer: certificate" | head -n 8
 
 echo "--- zip layout (install-critical) ---"
+# NOTE: the data offset must be computed from the LOCAL header, not from
+# ZipInfo.extra: apksigner re-pads local headers for alignment after
+# zipalign (e.g. it adds padding to a stored entry and removes padding
+# elsewhere), so the central-directory extra length can differ from the
+# local one. The signed APK itself is correctly aligned.
 python3 - "$OUT_APK" <<'PY'
-import sys, zipfile
+import struct, sys, zipfile
 apk = sys.argv[1]
-with zipfile.ZipFile(apk) as z:
-    arsc = z.getinfo("resources.arsc")
-    off = arsc.header_offset + 30 + len(arsc.filename.encode()) + len(arsc.extra)
-    assert arsc.compress_type == zipfile.ZIP_STORED, "resources.arsc must be stored uncompressed"
-    assert off % 4 == 0, f"resources.arsc not 4-byte aligned (offset {off})"
-    print(f"resources.arsc: stored, offset {off} (4-byte aligned)")
+
+def local_layout(fh, info):
+    fh.seek(info.header_offset)
+    hdr = fh.read(30)
+    (sig, _ver, _flags, _comp, _t, _d, _crc, _cs, _us,
+     name_len, extra_len) = struct.unpack("<IHHHHHIIIHH", hdr)
+    assert sig == 0x04034B50, f"{info.filename}: bad local header signature"
+    name = fh.read(name_len).decode("utf-8", "replace")
+    assert name == info.filename, f"{info.filename}: local/central name mismatch ({name})"
+    return info.header_offset + 30 + name_len + extra_len
+
+with zipfile.ZipFile(apk) as z, open(apk, "rb") as fh:
     for info in z.infolist():
-        if info.filename.startswith("lib/") and info.filename.endswith(".so"):
-            off = info.header_offset + 30 + len(info.filename.encode()) + len(info.extra)
-            assert info.compress_type == zipfile.ZIP_STORED, f"{info.filename} is compressed"
+        is_lib = info.filename.startswith("lib/") and info.filename.endswith(".so")
+        if not is_lib and info.filename != "resources.arsc":
+            continue
+        off = local_layout(fh, info)
+        assert info.compress_type == zipfile.ZIP_STORED, f"{info.filename} is compressed"
+        if is_lib:
             assert off % 16384 == 0, f"{info.filename} not 16 KiB aligned (offset {off})"
             print(f"{info.filename}: stored, offset {off} (16 KiB aligned)")
+        else:
+            assert off % 4 == 0, f"resources.arsc not 4-byte aligned (offset {off})"
+            print(f"resources.arsc: stored, offset {off} (4-byte aligned)")
 PY
 
 echo "--- ELF load alignment (16 KiB page support) ---"
