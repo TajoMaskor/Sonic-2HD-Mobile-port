@@ -33,8 +33,8 @@ import java.nio.charset.StandardCharsets;
  *     (<external>/S2HD/{data,mods,shaders}) where the user places a copy of
  *     the original S2HD release (data/*.dat resource files + shaders/*.shader).
  *
- * A translucent touch-control overlay (D-pad + A/B/C + Start) is added on top
- * of the SDL surface.
+ * A touch-control overlay (large D-pad + jump + pause/start, drawn from
+ * android/touch_controls.png) is added on top of the SDL surface.
  */
 public class MainActivity extends SDLActivity {
 
@@ -219,16 +219,33 @@ public class MainActivity extends SDLActivity {
         File root = ext != null ? new File(ext, "S2HD")
                 : new File(getFilesDir(), "S2HD");
         AssetManager assets = getAssets();
+        // Shaders shipped in an older APK may be invalid for current GLSL ES
+        // drivers; refresh them whenever the APK changes. The huge data/*.dat
+        // and user mods are never overwritten.
+        File marker = new File(root, ".bundled-assets-version");
+        String version = managedVersion();
+        boolean refreshShaders = true;
+        try {
+            if (marker.isFile()) {
+                String v = new String(readAllBytes(marker), StandardCharsets.UTF_8);
+                refreshShaders = !version.equals(v.trim());
+            }
+        } catch (Exception ignored) {
+        }
         int copied = 0;
-        copied += copyAssetTree(assets, "game/data", new File(root, "data"));
-        copied += copyAssetTree(assets, "game/shaders", new File(root, "shaders"));
-        copied += copyAssetTree(assets, "game/mods", new File(root, "mods"));
+        copied += copyAssetTree(assets, "game/data", new File(root, "data"), false);
+        copied += copyAssetTree(assets, "game/shaders", new File(root, "shaders"), refreshShaders);
+        copied += copyAssetTree(assets, "game/mods", new File(root, "mods"), false);
         if (copied > 0) {
             Log.i(TAG, "Copied " + copied + " bundled game file(s) to " + root.getAbsolutePath());
         }
+        if (refreshShaders) {
+            writeBytes(marker, version.getBytes(StandardCharsets.UTF_8));
+        }
     }
 
-    private static int copyAssetTree(AssetManager assets, String assetPath, File dest) throws IOException {
+    private static int copyAssetTree(AssetManager assets, String assetPath, File dest,
+                                     boolean overwrite) throws IOException {
         String[] children = assets.list(assetPath);
         if (children == null || children.length == 0) return 0;
         if (!dest.exists() && !dest.mkdirs()) return 0;
@@ -238,9 +255,9 @@ public class MainActivity extends SDLActivity {
             File childDest = new File(dest, child);
             String[] grand = assets.list(childAsset);
             if (grand != null && grand.length > 0) {
-                copied += copyAssetTree(assets, childAsset, childDest);
+                copied += copyAssetTree(assets, childAsset, childDest, overwrite);
             } else {
-                if (childDest.exists()) continue;
+                if (childDest.exists() && !overwrite) continue;
                 try (InputStream in = assets.open(childAsset);
                      OutputStream os = new FileOutputStream(childDest)) {
                     byte[] buf = new byte[65536];

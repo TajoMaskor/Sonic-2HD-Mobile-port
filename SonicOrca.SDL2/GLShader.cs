@@ -10,6 +10,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace SonicOrca.SDL2
 {
@@ -28,6 +29,41 @@ namespace SonicOrca.SDL2
       private readonly OpenTK.Graphics.OpenGL.ShaderType _type;
       private readonly string _sourceCode;
       private int _glId;
+
+      // Desktop GLSL 330 allows implicit int -> float conversions that ES
+      // 3.00 drivers (Mali, ANGLE) reject, e.g. "float lightness = 0;" or
+      // "vec4(colour.rgb, 0)". Rewriting the integer literals to floats is
+      // value-preserving. android/tools/normalise_shaders.py does the full
+      // job at import/build time; this is the runtime safety net for shaders
+      // already copied into the app files directory by an older version.
+      private static readonly Regex FloatInitializer =
+        new Regex(@"\bfloat\s+(\w+)\s*=\s*(-?\d+)\s*;", RegexOptions.Compiled);
+      private static readonly Regex FloatConstructor =
+        new Regex(@"\b(vec[234]|mat[234])\s*\(([^()]*)\)", RegexOptions.Compiled);
+      private static readonly Regex IntegerLiteral =
+        new Regex(@"(?<![\w.])(-?\d+)(?![\w.])", RegexOptions.Compiled);
+
+      private static string NormaliseIntegerLiterals(string source)
+      {
+        source = FloatInitializer.Replace(source,
+          m => $"float {m.Groups[1].Value} = {m.Groups[2].Value}.0;");
+        for (int pass = 0; pass < 8; pass++)
+        {
+          bool changed = false;
+          source = FloatConstructor.Replace(source, m =>
+          {
+            string args = IntegerLiteral.Replace(m.Groups[2].Value, n =>
+            {
+              changed = true;
+              return n.Groups[1].Value + ".0";
+            });
+            return m.Groups[1].Value + "(" + args + ")";
+          });
+          if (!changed)
+            break;
+        }
+        return source;
+      }
 
       public int Id => this._glId;
 
@@ -70,6 +106,7 @@ namespace SonicOrca.SDL2
           src = System.Text.RegularExpressions.Regex.Replace(src, @"\battribute\b", "in");
           src = System.Text.RegularExpressions.Regex.Replace(src, @"\bvarying\b", "out");
         }
+        src = GLShader.NormaliseIntegerLiterals(src);
         return header.ToString() + src;
       }
 

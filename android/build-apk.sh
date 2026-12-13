@@ -259,7 +259,19 @@ rm -rf "$WORK/assets/game"
 if [ -d "$ROOT/android/assets/game" ]; then
   mkdir -p "$WORK/assets/game"
   cp -R "$ROOT/android/assets/game/." "$WORK/assets/game/"
+  # Desktop GLSL -> valid GLSL ES 300 (int literals in float contexts,
+  # illegal uniform initializers); value-preserving, no visual change.
+  if [ -d "$WORK/assets/game/shaders" ]; then
+    python3 "$ROOT/android/tools/normalise_shaders.py" --quiet "$WORK/assets/game/shaders"
+  fi
   echo "staged game assets: $(find "$WORK/assets/game" -type f | wc -l) file(s)"
+fi
+
+# Touch-control sprite sheet used by TouchOverlayView (D-pad base, golden
+# direction ring, jump button, pause icon). Kept in assets so the Java code
+# needs no generated R class.
+if [ -f "$ROOT/android/touch_controls.png" ]; then
+  cp -f "$ROOT/android/touch_controls.png" "$WORK/assets/touch_controls.png"
 fi
 
 echo "=== [6/8] Java: SDLActivity + MainActivity + touch overlay -> dex ==="

@@ -178,12 +178,14 @@ folders it searched instead of failing later.
 
 ## Controls
 
-* **Touch overlay** (drawn over the game): floating D-pad (bottom-left,
-  anchor-relative), **A** jump (bottom-right), **B**, **C**, **START** (top centre).
-  Implemented twice, either path works: Java `TouchOverlayView` dispatches
-  Android key events, and `SDL2InputContext` maps `SDL_FINGER*` events in the
-  same zones onto the virtual gamepad + keyboard state (arrows/A/S/D/Enter —
-  the exact scancodes `SonicOrca.Controller` reads for player 1).
+* **Touch overlay** (drawn over the game, sprites from
+  `android/touch_controls.png`): large analogue D-pad (bottom-left, eight
+  directions while sliding), **jump** (bottom-right) and **pause/start**
+  (top-right). One `TouchOverlayView` tracks every finger by pointer id and
+  pushes the virtual key state straight into SDL
+  (`SDLActivity.onNativeKeyDown/Up`), so several controls can be held at once
+  without an Activity key-event round trip. `SDL2InputContext` still maps
+  `SDL_FINGER*` events for touches that reach the surface directly.
 * **Physical gamepad / keyboard**: SDL game-controller and keyboard input are
   unchanged from desktop.
 * Fullscreen toggle and other desktop keys keep their original bindings.

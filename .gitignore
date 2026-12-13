@@ -39,6 +39,8 @@ android/assets/game/
 *.tmp
 *.temp
 *~
+__pycache__/
+*.pyc
 .DS_Store
 Thumbs.db
 .idea/

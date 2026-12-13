@@ -180,6 +180,11 @@ if [ -n "$SHADER_ROOT" ]; then
     mkdir -p "$TARGET/shaders/$(dirname "$rel")"
     copy_file "$s" "$TARGET/shaders/$rel"
   done < <(find "$SHADER_ROOT" -maxdepth 6 -type f -name '*.shader' | sort)
+  # Desktop GLSL -> valid GLSL ES 300 (int literals in float contexts,
+  # illegal uniform initializers); value-preserving, no visual change.
+  if [ -d "$TARGET/shaders" ] && command -v python3 >/dev/null 2>&1; then
+    python3 "$ROOT/android/tools/normalise_shaders.py" --quiet "$TARGET/shaders"
+  fi
 fi
 
 # --- optional: pack loose asset trees with the SonicOrca packer ------------

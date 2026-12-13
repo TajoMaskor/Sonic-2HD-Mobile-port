@@ -87,12 +87,19 @@ namespace SonicOrca.SDL2
         this.Height = height;
         this._glId = GL.GenTexture();
         GL.BindTexture(TextureTarget.Texture2D, this._glId);
+        // Rows of tightly packed pixels need byte alignment; the GL default of
+        // 4 would corrupt odd-width RGB images.
+        GL.PixelStore(PixelStoreParameter.UnpackAlignment, 1);
         // S3TC/DXT compression is not available on most Android GPUs (ETC2/ASTC
         // are the norms there); upload uncompressed on Android.
         if (toCompress && !OperatingSystem.IsAndroid())
           GL.TexImage2D<byte>(TextureTarget.Texture2D, 0, PixelInternalFormat.CompressedRgbaS3tcDxt1Ext, width, height, 0, channels == 3 ? PixelFormat.Rgb : PixelFormat.Rgba, PixelType.UnsignedByte, argb);
         else
-          GL.TexImage2D<byte>(TextureTarget.Texture2D, 0, PixelInternalFormat.Rgba, width, height, 0, channels == 3 ? PixelFormat.Rgb : PixelFormat.Rgba, PixelType.UnsignedByte, argb);
+          // Some GLES drivers sample a 3-channel RGB texture as black when it
+          // is uploaded into an RGBA internal format. Expanding to RGBA on the
+          // CPU is cheap (only the few source textures without alpha) and
+          // avoids that driver dependency entirely.
+          GL.TexImage2D<byte>(TextureTarget.Texture2D, 0, PixelInternalFormat.Rgba, width, height, 0, PixelFormat.Rgba, PixelType.UnsignedByte, ToRgba(width, height, channels, argb));
         this._filtering = TextureFiltering.Linear;
         GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, 9729);
         GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, 9729);
@@ -100,6 +107,26 @@ namespace SonicOrca.SDL2
         GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapS, 10496);
         GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapT, 10496);
         this._context.Textures.Add((ITexture) this);
+      }
+
+      /// <summary>
+      /// Expand tightly packed RGB pixels to RGBA (opaque alpha). Other channel
+      /// counts are passed through unchanged.
+      /// </summary>
+      private static byte[] ToRgba(int width, int height, int channels, byte[] data)
+      {
+        if (channels != 3 || data == null)
+          return data;
+        int pixels = width * height;
+        byte[] rgba = new byte[pixels * 4];
+        for (int i = 0, j = 0; i < pixels; ++i, j += 3)
+        {
+          rgba[i * 4] = data[j];
+          rgba[i * 4 + 1] = data[j + 1];
+          rgba[i * 4 + 2] = data[j + 2];
+          rgba[i * 4 + 3] = byte.MaxValue;
+        }
+        return rgba;
       }
 
       public void Dispose()
