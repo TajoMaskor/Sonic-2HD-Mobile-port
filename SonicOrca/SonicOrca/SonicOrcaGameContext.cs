@@ -162,10 +162,23 @@ namespace SonicOrca
         this.MeasureFrameRate();
         if (!SonicOrcaGameContext.IsMaxPerformance)
         {
-          while (this._stopwatch.ElapsedTicks <= Stopwatch.Frequency / 60L)
+          // Target 60 Hz but stop short of the deadline. Waiting until the
+          // frame is exactly 16.6 ms old submits the buffer right at the
+          // vsync boundary, where it misses the refresh and the displayed
+          // rate halves to 30 Hz (Android's BufferQueue does not block the
+          // swap, so this software limiter is the only pacing). A 2 ms
+          // margin keeps the submission inside the current refresh period
+          // on 60 Hz and 120 Hz panels alike.
+          long deadline = Stopwatch.Frequency / 60L - Stopwatch.Frequency / 500L;
+          while (true)
           {
-            if (this._stopwatch.ElapsedTicks < Stopwatch.Frequency / 70L)
+            long remaining = deadline - this._stopwatch.ElapsedTicks;
+            if (remaining <= 0)
+              break;
+            if (remaining > Stopwatch.Frequency / 700L)
               Thread.Sleep(1);
+            else
+              Thread.SpinWait(100);
           }
         }
         this._stopwatch.Reset();

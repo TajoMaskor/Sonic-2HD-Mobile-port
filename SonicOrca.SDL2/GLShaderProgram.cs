@@ -18,6 +18,7 @@ namespace SonicOrca.SDL2
       private readonly GLGraphicsContext _context;
       private readonly int _glId;
       private readonly Dictionary<string, int> _uniformLocations = new Dictionary<string, int>();
+      private readonly float[] _matrixBuffer = new float[16];
 
       public GLShaderProgram(GLGraphicsContext context, IEnumerable<GLShader> shaders)
       {
@@ -118,25 +119,24 @@ namespace SonicOrca.SDL2
         int uniformLocation = this.GetUniformLocation(name);
         if (uniformLocation < 0)
           return;
-        GL.UniformMatrix4(uniformLocation, 1, false, new float[16 /*0x10*/]
-        {
-          (float) value.M11,
-          (float) value.M21,
-          (float) value.M31,
-          (float) value.M41,
-          (float) value.M12,
-          (float) value.M22,
-          (float) value.M32,
-          (float) value.M42,
-          (float) value.M13,
-          (float) value.M23,
-          (float) value.M33,
-          (float) value.M43,
-          (float) value.M14,
-          (float) value.M24,
-          (float) value.M34,
-          (float) value.M44
-        });
+        float[] matrixBuffer = this._matrixBuffer;
+        matrixBuffer[0] = (float) value.M11;
+        matrixBuffer[1] = (float) value.M21;
+        matrixBuffer[2] = (float) value.M31;
+        matrixBuffer[3] = (float) value.M41;
+        matrixBuffer[4] = (float) value.M12;
+        matrixBuffer[5] = (float) value.M22;
+        matrixBuffer[6] = (float) value.M32;
+        matrixBuffer[7] = (float) value.M42;
+        matrixBuffer[8] = (float) value.M13;
+        matrixBuffer[9] = (float) value.M23;
+        matrixBuffer[10] = (float) value.M33;
+        matrixBuffer[11] = (float) value.M43;
+        matrixBuffer[12] = (float) value.M14;
+        matrixBuffer[13] = (float) value.M24;
+        matrixBuffer[14] = (float) value.M34;
+        matrixBuffer[15] = (float) value.M44;
+        GL.UniformMatrix4(uniformLocation, 1, false, matrixBuffer);
       }
 
       public void SetUniform(string name, Colour value)

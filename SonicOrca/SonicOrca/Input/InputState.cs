@@ -30,7 +30,7 @@ namespace SonicOrca.Input
       {
         this._mouseState = new MouseState();
         this._keyboardState = new KeyboardState();
-        this._gamePadInputState = Enumerable.Range(0, 4).Select<int, GamePadInputState>((Func<int, GamePadInputState>) (x => new GamePadInputState())).ToArray<GamePadInputState>();
+        this._gamePadInputState = new GamePadInputState[4];
       }
 
       public InputState(
@@ -45,12 +45,18 @@ namespace SonicOrca.Input
 
       public static InputState GetPressed(InputState previousState, InputState nextState)
       {
-        return new InputState(MouseState.GetPressed(previousState.Mouse, nextState.Mouse), KeyboardState.GetPressed(previousState.Keyboard, nextState.Keyboard), Enumerable.Range(0, 4).Select<int, GamePadInputState>((Func<int, GamePadInputState>) (x => GamePadInputState.GetPressed(previousState.GamePad[x], nextState.GamePad[x]))).ToArray<GamePadInputState>());
+        GamePadInputState[] gamePad = new GamePadInputState[4];
+        for (int index = 0; index < gamePad.Length; ++index)
+          gamePad[index] = GamePadInputState.GetPressed(previousState.GamePad[index], nextState.GamePad[index]);
+        return new InputState(MouseState.GetPressed(previousState.Mouse, nextState.Mouse), KeyboardState.GetPressed(previousState.Keyboard, nextState.Keyboard), gamePad);
       }
 
       public static InputState GetReleased(InputState previousState, InputState nextState)
       {
-        return new InputState(MouseState.GetReleased(previousState.Mouse, nextState.Mouse), KeyboardState.GetReleased(previousState.Keyboard, nextState.Keyboard), Enumerable.Range(0, 4).Select<int, GamePadInputState>((Func<int, GamePadInputState>) (x => GamePadInputState.GetReleased(previousState.GamePad[x], nextState.GamePad[x]))).ToArray<GamePadInputState>());
+        GamePadInputState[] gamePad = new GamePadInputState[4];
+        for (int index = 0; index < gamePad.Length; ++index)
+          gamePad[index] = GamePadInputState.GetReleased(previousState.GamePad[index], nextState.GamePad[index]);
+        return new InputState(MouseState.GetReleased(previousState.Mouse, nextState.Mouse), KeyboardState.GetReleased(previousState.Keyboard, nextState.Keyboard), gamePad);
       }
     }
 }

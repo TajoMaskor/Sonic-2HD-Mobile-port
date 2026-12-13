@@ -176,7 +176,6 @@ namespace SonicOrca.SDL2
         // 1 sample is not a valid MSAA setting and can make EGL config
         // selection fail on some GLES drivers; the game does not need MSAA.
         SDL.SDL_GL_SetAttribute(SDL.SDL_GLattr.SDL_GL_MULTISAMPLESAMPLES, 0);
-        SDL.SDL_GL_SetSwapInterval(1);
         SDL.SDL_DisplayMode mode;
         SDL.SDL_GetDesktopDisplayMode(0, out mode);
         int num1 = 1920;
@@ -206,6 +205,10 @@ namespace SonicOrca.SDL2
         this._glContext = SDL.SDL_GL_CreateContext(this._windowHandle);
         if (this._glContext == IntPtr.Zero)
           throw SDL2Exception.FromError("Unable to create OpenGL context.");
+        // Must be called with a current context: the earlier attempt (before
+        // the window existed) had no context to act on and was ignored.
+        int swapInterval = SDL.SDL_GL_SetSwapInterval(1);
+        Trace.WriteLine(swapInterval == 0 ? "Swap interval: vsync enabled" : "Swap interval: could not enable vsync (" + swapInterval + ")");
         this.SetOpenTKOpenGLHandle(this._glContext, this._windowHandle);
         this.ContextThread = Thread.CurrentThread;
         this._glGraphicsContext = new GLGraphicsContext(this);
@@ -341,7 +344,11 @@ namespace SonicOrca.SDL2
 
       public override void EndRender()
       {
-        if (!SonicOrcaGameContext.IsMaxPerformance)
+        // A full glFinish before the swap stalls the CPU until the GPU is
+        // idle and prevents any CPU/GPU overlap. eglSwapBuffers already
+        // synchronises with the compositor on Android, so only keep the
+        // explicit finish on the desktop backends.
+        if (!SonicOrcaGameContext.IsMaxPerformance && !OperatingSystem.IsAndroid())
           GL.Finish();
         SDL.SDL_GL_SwapWindow(this._windowHandle);
       }

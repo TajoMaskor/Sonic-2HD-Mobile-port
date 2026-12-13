@@ -24,6 +24,7 @@ namespace SonicOrca.SDL2
       private readonly List<IntPtr> _gameControllers = new List<IntPtr>();
       private readonly List<IntPtr> _haptic = new List<IntPtr>();
       private SDL.SDL_Event[] events = new SDL.SDL_Event[512 /*0x0200*/];
+      private byte[] _rawKeys = new byte[0];
 
       // Touch controls live in the Java TouchOverlayView (one View, pointer-id
       // tracking, 8-way D-pad, parallel buttons). It forwards the resulting
@@ -120,9 +121,14 @@ namespace SonicOrca.SDL2
         while (SDL.SDL_PollEvent(out _event) != 0);
         int numkeys;
         IntPtr keyboardState1 = SDL.SDL_GetKeyboardState(out numkeys);
+        // One bulk copy instead of numkeys individual Marshal.ReadByte
+        // interop calls on every frame.
+        if (this._rawKeys.Length < numkeys)
+          this._rawKeys = new byte[numkeys];
+        Marshal.Copy(keyboardState1, this._rawKeys, 0, numkeys);
         bool[] keys = new bool[numkeys];
         for (int ofs = 0; ofs < numkeys; ++ofs)
-          keys[ofs] = Marshal.ReadByte(keyboardState1, ofs) > (byte) 0;
+          keys[ofs] = this._rawKeys[ofs] != (byte) 0;
         int x1;
         int y;
         uint mouseState1 = SDL.SDL_GetMouseState(out x1, out y);
@@ -135,7 +141,7 @@ namespace SonicOrca.SDL2
         mouseState2.Right = (mouseState1 & SDL.SDL_BUTTON_RMASK) > 0U;
         mouseState2.Wheel = (double) num1;
         KeyboardState keyboardState2 = new KeyboardState(keys);
-        GamePadInputState[] array = Enumerable.Range(0, 4).Select<int, GamePadInputState>((Func<int, GamePadInputState>) (x => new GamePadInputState())).ToArray<GamePadInputState>();
+        GamePadInputState[] array = new GamePadInputState[4];
         for (int index = 0; index < this._gameControllers.Count; ++index)
         {
           IntPtr gameController = this._gameControllers[index];

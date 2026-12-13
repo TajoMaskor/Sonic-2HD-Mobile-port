@@ -23,6 +23,10 @@ namespace SonicOrca.SDL2
       private readonly List<IShaderProgram> _shaderPrograms = new List<IShaderProgram>();
       private readonly List<VertexBuffer> _vertexBuffers = new List<VertexBuffer>();
       private readonly List<IFramebuffer> _renderTargets = new List<IFramebuffer>();
+      // Wrapper for the default framebuffer. It used to be allocated on every
+      // call (twice per frame); it only depends on the drawable size.
+      private GLFramebuffer _backBuffer;
+      private Vector2i _backBufferSize;
 
       internal ICollection<ITexture> Textures => (ICollection<ITexture>) this._textures;
 
@@ -206,17 +210,15 @@ namespace SonicOrca.SDL2
 
       public void RenderToBackBuffer()
       {
-        Vector2i clientSize1 = this._videoAdapter.ClientSize;
-        int x1 = clientSize1.X;
-        clientSize1 = this._videoAdapter.ClientSize;
-        int y1 = clientSize1.Y;
-        this.CurrentFramebuffer = (IFramebuffer) GLFramebuffer.FromBackBuffer(this, x1, y1);
+        Vector2i clientSize = this._videoAdapter.ClientSize;
+        if (this._backBuffer == null || this._backBufferSize != clientSize)
+        {
+          this._backBuffer = GLFramebuffer.FromBackBuffer(this, clientSize.X, clientSize.Y);
+          this._backBufferSize = clientSize;
+        }
+        this.CurrentFramebuffer = (IFramebuffer) this._backBuffer;
         GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
-        Vector2i clientSize2 = this._videoAdapter.ClientSize;
-        int x2 = clientSize2.X;
-        clientSize2 = this._videoAdapter.ClientSize;
-        int y2 = clientSize2.Y;
-        GL.Viewport(0, 0, x2, y2);
+        GL.Viewport(0, 0, clientSize.X, clientSize.Y);
       }
 
       public void Update()

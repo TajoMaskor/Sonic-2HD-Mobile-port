@@ -41,6 +41,13 @@ namespace SonicOrca.Drawing.Renderers
       private int _batchedVertexCount;
       private Vector2[] vertexPositions = new Vector2[4];
       private Vector2[] vertexUVs = new Vector2[4];
+      // Scratch arrays reused by the per-draw helpers below: a fresh array for
+      // every quad produced a steady stream of garbage in the render loop.
+      private readonly ITexture[] _singleTexture = new ITexture[1];
+      private readonly Colour[] _quadColours = new Colour[4];
+      private readonly Vector2[] _quadPositions = new Vector2[4];
+      private Colour[] _scratchColours = new Colour[0];
+      private Vector2[] _scratchMappings = new Vector2[0];
 
       public Matrix4 ModelMatrix
       {
@@ -253,11 +260,15 @@ namespace SonicOrca.Drawing.Renderers
 
       private void PushVertices(IReadOnlyList<Vector2> positions)
       {
-        Colour[] colours = new Colour[((IReadOnlyCollection<Vector2>) positions).Count];
-        Vector2[] textureMappings = new Vector2[((IReadOnlyCollection<Vector2>) positions).Count];
-        for (int index = 0; index < ((IReadOnlyCollection<Vector2>) positions).Count; ++index)
-          colours[index] = this.Colour;
-        this.PushVertices(positions, (IReadOnlyList<Colour>) colours, (IReadOnlyList<Vector2>) textureMappings);
+        int count = ((IReadOnlyCollection<Vector2>) positions).Count;
+        if (this._scratchColours.Length < count)
+        {
+          this._scratchColours = new Colour[count];
+          this._scratchMappings = new Vector2[count];
+        }
+        for (int index = 0; index < count; ++index)
+          this._scratchColours[index] = this.Colour;
+        this.PushVertices(positions, (IReadOnlyList<Colour>) this._scratchColours, (IReadOnlyList<Vector2>) this._scratchMappings);
       }
 
       public void PushVertices(
@@ -302,13 +313,12 @@ namespace SonicOrca.Drawing.Renderers
 
       public void SetVertices(Rectangle rectangle)
       {
-        this._vertices = new Vector2[4]
-        {
-          new Vector2(rectangle.Left, rectangle.Top),
-          new Vector2(rectangle.Left, rectangle.Bottom),
-          new Vector2(rectangle.Right, rectangle.Bottom),
-          new Vector2(rectangle.Right, rectangle.Top)
-        };
+        Vector2[] quadPositions = this._quadPositions;
+        quadPositions[0] = new Vector2(rectangle.Left, rectangle.Top);
+        quadPositions[1] = new Vector2(rectangle.Left, rectangle.Bottom);
+        quadPositions[2] = new Vector2(rectangle.Right, rectangle.Bottom);
+        quadPositions[3] = new Vector2(rectangle.Right, rectangle.Top);
+        this._vertices = quadPositions;
       }
 
       public void SetVerticesFromTextureSize(Vector2 position)
@@ -364,10 +374,8 @@ namespace SonicOrca.Drawing.Renderers
         bool flipX = false,
         bool flipY = false)
       {
-        this.RenderTexture((IEnumerable<ITexture>) new ITexture[1]
-        {
-          texture
-        }, source, destination, flipX, flipY);
+        this._singleTexture[0] = texture;
+        this.RenderTexture((IEnumerable<ITexture>) this._singleTexture, source, destination, flipX, flipY);
       }
 
       public void RenderTexture(
@@ -386,26 +394,23 @@ namespace SonicOrca.Drawing.Renderers
         else
           Renderer.GetTextureMappings(texture, (Rectanglei) source, this.vertexUVs, flipX, flipY);
         this.Textures = textures;
-        this.PushVertices((IReadOnlyList<Vector2>) this.vertexPositions, (IReadOnlyList<Colour>) new Colour[4]
-        {
-          this.Colour,
-          this.Colour,
-          this.Colour,
-          this.Colour
-        }, (IReadOnlyList<Vector2>) this.vertexUVs);
+        this._quadColours[0] = this.Colour;
+        this._quadColours[1] = this.Colour;
+        this._quadColours[2] = this.Colour;
+        this._quadColours[3] = this.Colour;
+        this.PushVertices((IReadOnlyList<Vector2>) this.vertexPositions, (IReadOnlyList<Colour>) this._quadColours, (IReadOnlyList<Vector2>) this.vertexUVs);
       }
 
       public void RenderQuad(Colour colour, Rectangle rectangle)
       {
         this.Colour = colour;
         this.Texture = (ITexture) null;
-        this.PushVertices((IReadOnlyList<Vector2>) new Vector2[4]
-        {
-          new Vector2(rectangle.Left, rectangle.Top),
-          new Vector2(rectangle.Left, rectangle.Bottom),
-          new Vector2(rectangle.Right, rectangle.Bottom),
-          new Vector2(rectangle.Right, rectangle.Top)
-        });
+        Vector2[] quadPositions = this._quadPositions;
+        quadPositions[0] = new Vector2(rectangle.Left, rectangle.Top);
+        quadPositions[1] = new Vector2(rectangle.Left, rectangle.Bottom);
+        quadPositions[2] = new Vector2(rectangle.Right, rectangle.Bottom);
+        quadPositions[3] = new Vector2(rectangle.Right, rectangle.Top);
+        this.PushVertices((IReadOnlyList<Vector2>) quadPositions);
       }
 
       public void RenderQuad(Colour colour, Vector2[] points)

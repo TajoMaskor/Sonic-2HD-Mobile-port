@@ -25,6 +25,8 @@ namespace SonicOrca.Drawing.Renderers
       private readonly IVertexArray _vao;
       private readonly IVertexArray _vaoShadow;
       private readonly List<ObjectRenderer.Vertex> _vertices = new List<ObjectRenderer.Vertex>();
+      // Reused upload staging array (a fresh ToArray() per batch every frame).
+      private ObjectRenderer.Vertex[] _uploadVertices = new ObjectRenderer.Vertex[0];
       private readonly ManagedShaderProgram _shaderProgram;
       private readonly ManagedShaderProgram _shadowShaderProgram;
       private Matrix4 _projectionMatrix;
@@ -107,7 +109,10 @@ namespace SonicOrca.Drawing.Renderers
         if (this._batchedVertexCount == 0)
           return;
         this.PushBatchOperation();
-        this._vbo.SetData<ObjectRenderer.Vertex>(this._vertices.ToArray(), 0, this._vertices.Count);
+        if (this._uploadVertices.Length < this._vertices.Count)
+          this._uploadVertices = new ObjectRenderer.Vertex[Math.Max(this._vertices.Count, this._uploadVertices.Length * 2)];
+        this._vertices.CopyTo(this._uploadVertices);
+        this._vbo.SetData<ObjectRenderer.Vertex>(this._uploadVertices, 0, this._vertices.Count);
         this._projectionMatrix = this._renderer.Window.GraphicsContext.CurrentFramebuffer.CreateOrthographic();
         foreach (ObjectRenderer.BatchOperation batchOperation in this._batchOperations)
           batchOperation.Render();
