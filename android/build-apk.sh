@@ -121,6 +121,44 @@ done
 [ -n "$RANLIB_BIN" ] || RANLIB_BIN="ranlib"
 case "$RANLIB_BIN" in */*) ;; *) RANLIB_BIN="$(command -v "$RANLIB_BIN" || echo "$RANLIB_BIN")" ;; esac
 
+# C++ compiler for SDL's Android HIDAPI glue (src/hidapi/android/hid.cpp).
+# It must target Android just like $CLANG; prefer the clang++ next to it.
+CXX="${CXX:-}"
+if [ -z "$CXX" ]; then
+  if [ -n "${NDK_BIN:-}" ] && [ -x "$NDK_BIN/aarch64-linux-android24-clang++" ]; then
+    CXX="$NDK_BIN/aarch64-linux-android24-clang++"
+  elif [ -x "$(dirname "$CLANG")/clang++" ]; then
+    CXX="$(dirname "$CLANG")/clang++"
+  else
+    CXX="clang++"
+  fi
+fi
+case "$CXX" in */*) ;; *) CXX="$(command -v "$CXX" || echo "$CXX")" ;; esac
+case "$($CXX --print-target-triple 2>/dev/null || true)" in
+  *android*) ;;
+  *)
+    echo "ERROR: C++ compiler '$CXX' does not target Android ($($CXX --print-target-triple 2>/dev/null));" >&2
+    echo "       install the Android NDK and set ANDROID_NDK_HOME." >&2
+    exit 1
+    ;;
+esac
+
+# libc++ is shared by default in the NDK; SDL's HIDAPI C++ code needs it at
+# runtime, so it has to be packaged into the APK's lib/<abi> directory.
+LIBCXX_SHARED=""
+for cand in \
+  "${NDK_BIN:+$(dirname "$NDK_BIN")/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so}" \
+  "$(dirname "$CXX")/../lib/libc++_shared.so" \
+  "$(dirname "$CXX")/../sysroot/usr/lib/aarch64-linux-android/libc++_shared.so"; do
+  if [ -n "$cand" ] && [ -f "$cand" ]; then LIBCXX_SHARED="$cand"; break; fi
+done
+if [ -z "$LIBCXX_SHARED" ]; then
+  echo "ERROR: libc++_shared.so not found next to $CXX (needed by SDL HIDAPI)" >&2
+  exit 1
+fi
+echo "Using C++ compiler: $CXX"
+echo "Using libc++: $LIBCXX_SHARED"
+
 echo "=== [1/8] dotnet build (net10.0, Release) ==="
 dotnet build "$ROOT/S2HD/S2HD.csproj" -c Release -p:Platform=x64
 APP_BIN="$ROOT/S2HD/bin/x64/Release"
@@ -162,15 +200,26 @@ if [ -z "$sdl_lib_before" ] || [ "${FORCE_REBUILD:-0}" = "1" ]; then
     -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_C_COMPILER="$CLANG" \
+    -DCMAKE_CXX_COMPILER="$CXX" \
     -DCMAKE_AR="$AR_BIN" \
     -DCMAKE_RANLIB="$RANLIB_BIN" \
     -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TESTS=OFF \
-    -DSDL_VULKAN=OFF -DSDL_HIDAPI=OFF -DSDL_OPENGLES=ON -DSDL_SYSTEM_ICONV=OFF \
+    -DSDL_VULKAN=OFF -DSDL_HIDAPI=ON -DSDL_OPENGLES=ON -DSDL_SYSTEM_ICONV=OFF \
     -DCMAKE_C_FLAGS="-I$ROOT/android/native/sdl-shim/include -I$JAVA_HOME/include -I$JAVA_HOME/include/linux" \
+    -DCMAKE_CXX_FLAGS="-I$ROOT/android/native/sdl-shim/include -idirafter $SDL_SRC/src/video/khronos" \
     -DCMAKE_SHARED_LINKER_FLAGS="$BUILD/libglshim.a -Wl,-z,max-page-size=16384"
   cmake --build "$SDL_BUILD" -j"$(nproc 2>/dev/null || echo 4)"
 fi
 SDL_LIB="$(ls "$SDL_BUILD"/libSDL2.so.*.*.* | sort -V | tail -n 1)"
+# The Java sources (org.libsdl.app.*) are compiled from the same SDL tree as
+# the native library; make sure the HID JNI entry points SDLActivity.java
+# declares actually exist in libSDL2.so (they are only built with SDL_HIDAPI).
+if ! grep -aq "Java_org_libsdl_app_HIDDeviceManager_HIDDeviceRegisterCallback" "$SDL_LIB"; then
+  echo "ERROR: $SDL_LIB has no HIDDeviceManager JNI symbols, but SDLActivity.java calls them." >&2
+  echo "       The Java and native SDL layers are out of sync; rebuild with -DSDL_HIDAPI=ON." >&2
+  exit 1
+fi
+echo "SDL2 JNI/HID symbols present in $SDL_LIB"
 cp -f "$SDL_LIB" "$WORK/lib/arm64-v8a/libSDL2.so"
 python3 "$ROOT/android/tools/patch_elf.py" "$WORK/lib/arm64-v8a/libSDL2.so"
 
@@ -190,6 +239,8 @@ for lib in libmonosgen-2.0.so libSystem.Native.so libSystem.Globalization.Native
            libmono-component-hot_reload.so libmono-component-marshal-ilgen.so; do
   cp -f "$MONO_PACK/native/$lib" "$WORK/lib/arm64-v8a/$lib"
 done
+# C++ runtime required by SDL's HIDAPI glue (hid.cpp)
+cp -f "$LIBCXX_SHARED" "$WORK/lib/arm64-v8a/libc++_shared.so"
 python3 "$ROOT/android/tools/patch_elf.py" "$WORK"/lib/arm64-v8a/*.so
 
 echo "=== [5/8] managed assemblies -> assets/managed ==="
