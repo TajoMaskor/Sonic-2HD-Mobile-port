@@ -7,7 +7,9 @@ Mobile build of [S2HD](https://github.com/SonicOrcaModding/S2HD) on top of the
 
 * Package: `com.sonicorca.s2hd`
 * ABI: **arm64-v8a only**, minSdk 24, targetSdk 35
-* Orientation: **landscape, fullscreen** (locked in the manifest)
+* Orientation: **sensor landscape**, edge-to-edge **immersive fullscreen**
+  (status/navigation bars hidden; locked in the manifest and re-applied by
+  the activity on focus)
 * Managed runtime: **.NET 10** (`net10.0`), embedded Mono VM
   (Microsoft.NETCore.App.Runtime.Mono android-arm64 10.0.0)
 * Native: SDL2 2.32 (Android video/EGL OpenGL ES, OpenSLES/AAudio audio,
@@ -194,9 +196,20 @@ folders it searched instead of failing later.
 
 ## Android-specific code changes
 
+* `android/java/com/sonics2hd/MainActivity` — sensor-landscape lock and
+  immersive sticky fullscreen (`WindowInsetsController` on Android 11+,
+  `SYSTEM_UI_FLAG_*` fallback), drawing under the display cutout and
+  re-applying the flags whenever the window regains focus.
 * `SonicOrca.SDL2/SDL2WindowContext` — OpenGL **ES 3.0** context attributes,
-  fullscreen window at real display size, no `SDL_SetWindowSize`/resize,
-  OpenTK loaded via `SDL_GL_GetProcAddress` without desktop `Toolkit.Init`.
+  fullscreen window at real display size, no `SDL_SetWindowSize`/resize.
+  On Android the window is always `SDL_WINDOW_FULLSCREEN_DESKTOP`; the
+  desktop "windowed" setting is ignored so SDL can never re-show the system
+  bars. OpenTK is loaded via `SDL_GL_GetProcAddress` without desktop
+  `Toolkit.Init`.
+* `S2HDSonicOrcaGameContext` — the 1920×1080 canvas is blitted with a
+  uniform aspect-preserving scale, centred in the real drawable. It is never
+  stretched or cropped, so the HUD always stays on screen; leftover space on
+  non-16:9 displays is black letterbox.
 * `SonicOrca.SDL2/GLShader` — desktop GLSL → **GLSL ES 3.00** conversion
   (`attribute→in`, `varying→in/out`, `texture2D→texture`,
   `gl_FragColor→pc_fragColor` + explicit out, `#version 300 es`).

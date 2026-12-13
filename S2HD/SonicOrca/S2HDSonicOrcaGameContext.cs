@@ -316,6 +316,8 @@ namespace SonicOrca
         if (!this.ForceHD)
           return;
         this.Window.GraphicsContext.RenderToBackBuffer();
+        // The area around the letterbox must not keep the previous frame.
+        this.Window.GraphicsContext.ClearBuffer();
         obj1.BlendMode = BlendMode.Opaque;
         obj1.Colour = Colours.White;
         I2dRenderer obj2 = obj1;
@@ -327,13 +329,28 @@ namespace SonicOrca
         obj2.ClipRectangle = rectangle;
         I2dRenderer obj3 = obj1;
         ITexture texture = this._canvas.Textures[0];
-        clientSize = this.Window.ClientSize;
-        double x2 = (double) clientSize.X;
-        clientSize = this.Window.ClientSize;
-        double y2 = (double) clientSize.Y;
-        Rectangle destination = new Rectangle(0.0, 0.0, x2, y2);
-        obj3.RenderTexture(texture, destination, flipy: true);
+        obj3.RenderTexture(texture, GetDisplayDestination(), flipy: true);
         obj1.Deactivate();
+      }
+
+      /// <summary>
+      /// Destination of the 1920x1080 canvas inside the real back buffer.
+      /// The canvas is scaled uniformly (aspect ratio preserved) and centred;
+      /// it is never cropped, so the HUD at the top of the canvas always stays
+      /// visible. Extra space (ultra-wide or 4:3 displays) becomes black
+      /// letterbox bars instead of stretched or clipped graphics.
+      /// </summary>
+      private Rectangle GetDisplayDestination()
+      {
+        Vector2i clientSize = this.Window.ClientSize;
+        double screenWidth = Math.Max(1.0, (double) clientSize.X);
+        double screenHeight = Math.Max(1.0, (double) clientSize.Y);
+        const double contentWidth = 1920.0;
+        const double contentHeight = 1080.0;
+        double scale = Math.Min(screenWidth / contentWidth, screenHeight / contentHeight);
+        double width = contentWidth * scale;
+        double height = contentHeight * scale;
+        return new Rectangle((screenWidth - width) / 2.0, (screenHeight - height) / 2.0, width, height);
       }
 
       private void CreateDataResourceFiles(string inputDirectory, string outputDirectory)

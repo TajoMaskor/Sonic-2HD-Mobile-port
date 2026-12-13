@@ -72,13 +72,14 @@ public class TouchOverlayView extends View {
     private static final int CTRL_ACTION = 3;
     private static final int CTRL_START = 4;
 
-    // Sprite-sheet regions (512x512 sheet, white background).
-    private static final Rect SHEET_DPAD = new Rect(0, 0, 254, 254);
-    private static final Rect SHEET_JUMP = new Rect(256, 0, 512, 256);
+    // Sprite-sheet regions (512x512 sheet, white background), measured from
+    // the actual element bounds in android/touch_controls.png.
+    private static final Rect SHEET_DPAD = new Rect(1, 2, 253, 253);
+    private static final Rect SHEET_JUMP = new Rect(258, 2, 510, 254);
     private static final Rect SHEET_ACTION = new Rect(16, 328, 184, 496);
-    private static final Rect SHEET_RING = new Rect(256, 256, 512, 512);
-    private static final Rect SHEET_PAUSE = new Rect(158, 257, 224, 323);
-    private static final Rect SHEET_ARROW = new Rect(91, 256, 158, 323);
+    private static final Rect SHEET_RING = new Rect(257, 257, 511, 511);
+    private static final Rect SHEET_PAUSE = new Rect(160, 258, 224, 322);
+    private static final Rect SHEET_ARROW = new Rect(93, 258, 158, 322);
 
     private static final int GOLD = 0xFFFFD200;
     private static final int WHITE = 0xFFFFFFFF;
@@ -176,28 +177,74 @@ public class TouchOverlayView extends View {
             Log.w(TAG, "Touch sprite sheet unavailable, using fallback", e);
         }
         if (sheet == null) return;
-        dpadBase = cutKeyed(sheet, SHEET_DPAD);
-        jumpBase = cutKeyed(sheet, SHEET_JUMP);
-        actionBase = cutKeyed(sheet, SHEET_ACTION);
-        ring = cutKeyed(sheet, SHEET_RING);
-        pauseIcon = cutKeyed(sheet, SHEET_PAUSE);
+        dpadBase = cutKeyed(sheet, SHEET_DPAD, true);
+        jumpBase = cutKeyed(sheet, SHEET_JUMP, true);
+        actionBase = cutKeyed(sheet, SHEET_ACTION, true);
+        // The ring is an outline: its enclosed centre must be transparent so
+        // the pad underneath stays visible.
+        ring = cutKeyed(sheet, SHEET_RING, false);
+        pauseIcon = cutKeyed(sheet, SHEET_PAUSE, true);
         arrow = cutArrow(sheet, SHEET_ARROW);
     }
 
-    /** Crop a region and make the white sheet background transparent. */
-    private static Bitmap cutKeyed(Bitmap sheet, Rect region) {
+    /**
+     * Crop a region and make the white sheet background transparent.
+     *
+     * Only the white area connected to the border is keyed out (flood fill),
+     * so white details enclosed inside a sprite (the arrow glyphs of the
+     * D-pad, the pause bars, highlights) stay opaque instead of becoming
+     * holes that let the game show through.
+     */
+    private static Bitmap cutKeyed(Bitmap sheet, Rect region, boolean keepInteriorWhite) {
         Bitmap bmp = Bitmap.createBitmap(sheet, region.left, region.top, region.width(), region.height())
                 .copy(Bitmap.Config.ARGB_8888, true);
         int w = bmp.getWidth(), h = bmp.getHeight();
         int[] pixels = new int[w * h];
         bmp.getPixels(pixels, 0, w, 0, 0, w, h);
+        if (!keepInteriorWhite) {
+            for (int i = 0; i < pixels.length; i++) {
+                if (isSheetWhite(pixels[i])) pixels[i] = 0;
+            }
+            bmp.setPixels(pixels, 0, w, 0, 0, w, h);
+            return bmp;
+        }
+        boolean[] outside = new boolean[pixels.length];
+        int[] queue = new int[pixels.length];
+        int head = 0, tail = 0;
+        // Seed the flood fill with every white pixel on the region border.
+        for (int x = 0; x < w; x++) {
+            tail = seed(pixels, outside, queue, tail, x);
+            tail = seed(pixels, outside, queue, tail, (h - 1) * w + x);
+        }
+        for (int y = 0; y < h; y++) {
+            tail = seed(pixels, outside, queue, tail, y * w);
+            tail = seed(pixels, outside, queue, tail, y * w + w - 1);
+        }
+        while (head < tail) {
+            int index = queue[head++];
+            int x = index % w, y = index / w;
+            if (x > 0) tail = seed(pixels, outside, queue, tail, index - 1);
+            if (x + 1 < w) tail = seed(pixels, outside, queue, tail, index + 1);
+            if (y > 0) tail = seed(pixels, outside, queue, tail, index - w);
+            if (y + 1 < h) tail = seed(pixels, outside, queue, tail, index + w);
+        }
         for (int i = 0; i < pixels.length; i++) {
-            int c = pixels[i];
-            int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
-            if (r > 235 && g > 235 && b > 235) pixels[i] = 0;
+            if (outside[i]) pixels[i] = 0;
         }
         bmp.setPixels(pixels, 0, w, 0, 0, w, h);
         return bmp;
+    }
+
+    private static int seed(int[] pixels, boolean[] outside, int[] queue, int tail, int index) {
+        if (outside[index] || !isSheetWhite(pixels[index])) return tail;
+        outside[index] = true;
+        queue[tail++] = index;
+        return tail;
+    }
+
+    private static boolean isSheetWhite(int c) {
+        int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
+        return ((c >>> 24) != 0) && r > 235 && g > 235 && b > 235;
     }
 
     /** Extract the blue chevron as a white glyph with an alpha mask. */

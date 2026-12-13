@@ -85,8 +85,12 @@ namespace SonicOrca.SDL2
           }
           if (OperatingSystem.IsAndroid())
           {
-            // The Android surface is always fullscreen; resizing is a no-op.
-            SDL.SDL_SetWindowFullscreen(this._windowHandle, value == VideoMode.Windowed ? 0U : (uint) SDL.SDL_WindowFlags.SDL_WINDOW_FULLSCREEN_DESKTOP);
+            // The Android surface is always edge-to-edge fullscreen. The
+            // desktop "windowed" mode must not be forwarded here: SDL would
+            // then re-show the status and navigation bars, shrinking the
+            // surface and covering the top of the HUD (this used to happen
+            // because the default config value is windowed).
+            SDL.SDL_SetWindowFullscreen(this._windowHandle, (uint) SDL.SDL_WindowFlags.SDL_WINDOW_FULLSCREEN_DESKTOP);
             return;
           }
           SDL.SDL_SetWindowFullscreen(this._windowHandle, flags);
@@ -192,7 +196,7 @@ namespace SonicOrca.SDL2
         Trace.WriteLine("Creating window");
         SDL.SDL_WindowFlags windowFlags = SDL.SDL_WindowFlags.SDL_WINDOW_OPENGL | SDL.SDL_WindowFlags.SDL_WINDOW_HIDDEN | SDL.SDL_WindowFlags.SDL_WINDOW_RESIZABLE;
         if (isAndroid)
-          windowFlags |= SDL.SDL_WindowFlags.SDL_WINDOW_FULLSCREEN;
+          windowFlags |= SDL.SDL_WindowFlags.SDL_WINDOW_FULLSCREEN_DESKTOP;
         this._windowHandle = SDL.SDL_CreateWindow(this._windowTitle, 805240832, 805240832, num1, num2, windowFlags);
         if (this._windowHandle == IntPtr.Zero)
           throw SDL2Exception.FromError("Unable to create window.");
@@ -328,7 +332,9 @@ namespace SonicOrca.SDL2
 
       public override void BeginRender()
       {
-        GL.ClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+        // Opaque black: areas not covered by the game canvas (letterbox on
+        // non 16:9 displays) must be black, not stale or transparent.
+        GL.ClearColor(0.0f, 0.0f, 0.0f, 1.0f);
         this._glGraphicsContext.BlendMode = BlendMode.Alpha;
         this._glGraphicsContext.RenderToBackBuffer();
       }
