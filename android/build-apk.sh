@@ -50,15 +50,31 @@ export PATH="$JAVA_HOME/bin:$PATH"
 
 # Android SDK build-tools (aapt2/d8/apksigner) when an SDK is present.
 SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+if [ -z "$SDK_ROOT" ]; then
+  for cand in "$HOME/.android/sdk" /usr/local/lib/android/sdk; do
+    if [ -d "$cand/build-tools" ]; then SDK_ROOT="$cand"; break; fi
+  done
+fi
 if [ -n "$SDK_ROOT" ]; then
   for bt in $(ls -d "$SDK_ROOT"/build-tools/*/ 2>/dev/null | sort -V); do
     export PATH="$bt:$PATH"
   done
 fi
 
+# Fail fast (instead of failing obscurely at the packaging step, after the
+# expensive SDL build) when build-tools are expected but not resolvable.
+for tool in dotnet curl unzip git cmake python3 javac d8 aapt2 apksigner keytool; do
+  if ! command -v "$tool" >/dev/null 2>&1; then
+    echo "ERROR: required tool '$tool' not found on PATH" >&2
+    echo "       SDK_ROOT=${SDK_ROOT:-<unset>} JAVA_HOME=$JAVA_HOME" >&2
+    echo "       Install the Android SDK build-tools (aapt2/d8/apksigner) or set ANDROID_HOME." >&2
+    exit 1
+  fi
+done
+
 # C compiler for aarch64-linux-android24: prefer the NDK clang when an NDK is
-# installed; otherwise plain clang (correct on hosts whose clang already
-# targets Android, e.g. Termux).
+# installed; otherwise plain clang (correct only on hosts whose clang already
+# targets Android, e.g. Termux — checked below).
 CLANG="${CLANG:-clang}"
 AR_BIN="${AR:-ar}"
 NDK_ROOT="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}"
@@ -66,13 +82,44 @@ if [ -z "$NDK_ROOT" ] && [ -n "$SDK_ROOT" ]; then
   NDK_ROOT="$(ls -d "$SDK_ROOT"/ndk/* 2>/dev/null | sort -V | tail -n 1)"
 fi
 if [ -n "$NDK_ROOT" ]; then
-  NDK_BIN="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
-  if [ -x "$NDK_BIN/aarch64-linux-android24-clang" ]; then
-    CLANG="$NDK_BIN/aarch64-linux-android24-clang"
-    [ -x "$NDK_BIN/llvm-ar" ] && AR_BIN="$NDK_BIN/llvm-ar"
-    echo "Using NDK clang: $CLANG (root: $NDK_ROOT)"
+  # Host tag of the prebuilt toolchain dir varies (linux-x86_64 on CI
+  # runners); pick the */bin that actually contains the target clang.
+  NDK_BIN=""
+  for cand in "$NDK_ROOT"/toolchains/llvm/prebuilt/*/bin; do
+    if [ -x "$cand/aarch64-linux-android24-clang" ]; then NDK_BIN="$cand"; break; fi
+  done
+  if [ -z "$NDK_BIN" ]; then
+    echo "ERROR: ANDROID_NDK_HOME=$NDK_ROOT does not contain toolchains/llvm/prebuilt/*/bin/aarch64-linux-android24-clang" >&2
+    exit 1
   fi
+  CLANG="$NDK_BIN/aarch64-linux-android24-clang"
+  [ -x "$NDK_BIN/llvm-ar" ] && AR_BIN="$NDK_BIN/llvm-ar"
+  echo "Using NDK clang: $CLANG (root: $NDK_ROOT)"
 fi
+# Plain host clang on a desktop CI runner (x86_64-*-linux-gnu) would silently
+# build x86_64 Linux binaries and then fail linking -llog/-landroid; require
+# an Android-target compiler explicitly unless the NDK clang was selected.
+case "$($CLANG --print-target-triple 2>/dev/null || true)" in
+  *android*) ;;
+  *)
+    echo "ERROR: '$CLANG' does not target Android ($($CLANG --print-target-triple 2>/dev/null));" >&2
+    echo "       install the Android NDK and set ANDROID_NDK_HOME (or ANDROID_HOME with ndk/*)." >&2
+    exit 1
+    ;;
+esac
+
+# Resolve bare tool names to absolute paths before handing them to CMake:
+# a bare "-DCMAKE_AR=ar" is mangled by CMake (in cross-compiling mode) into
+# "<srcdir>/ar", which does not exist — this breaks a fresh SDL build
+# whenever the plain-clang fallback (not the NDK path) is used.
+case "$CLANG" in */*) ;; *) CLANG="$(command -v "$CLANG" || echo "$CLANG")" ;; esac
+case "$AR_BIN" in */*) ;; *) AR_BIN="$(command -v "$AR_BIN" || echo "$AR_BIN")" ;; esac
+RANLIB_BIN=""
+for cand in "$(dirname "$CLANG")/llvm-ranlib" "$(dirname "$CLANG")/ranlib"; do
+  if [ -x "$cand" ]; then RANLIB_BIN="$cand"; break; fi
+done
+[ -n "$RANLIB_BIN" ] || RANLIB_BIN="ranlib"
+case "$RANLIB_BIN" in */*) ;; *) RANLIB_BIN="$(command -v "$RANLIB_BIN" || echo "$RANLIB_BIN")" ;; esac
 
 echo "=== [1/8] dotnet build (net10.0, Release) ==="
 dotnet build "$ROOT/S2HD/S2HD.csproj" -c Release -p:Platform=x64
@@ -96,17 +143,32 @@ fi
 # SDL patch version floats with the 2.32.x branch; discover the built library.
 sdl_lib_before="$(ls "$SDL_BUILD"/libSDL2.so.*.*.* 2>/dev/null | head -n 1 || true)"
 if [ -z "$sdl_lib_before" ] || [ "${FORCE_REBUILD:-0}" = "1" ]; then
+  if ! command -v ninja >/dev/null 2>&1; then
+    echo "ERROR: required tool 'ninja' not found on PATH (needed to build SDL2)" >&2
+    echo "       Debian/Ubuntu: sudo apt-get install -y ninja-build cmake" >&2
+    exit 1
+  fi
+  # CMAKE_SYSTEM_* must describe the aarch64-Android target, not the build
+  # host: on an x86_64 CI runner CMake would otherwise assume a native build
+  # (x86_64 processor, CMAKE_CROSSCOMPILING=false) and try to *run* the
+  # aarch64 test binaries it compiles for its ABI/feature checks.
+  # CMAKE_POLICY_VERSION_MINIMUM keeps SDL 2.32 (cmake_minimum_required
+  # 3.0...3.10) configurable with CMake >= 4 on newer images.
   cmake -S "$SDL_SRC" -B "$SDL_BUILD" -G Ninja \
     -DANDROID=ON \
     -DANDROID_NDK="$ROOT/android/native/sdl-shim/fake-ndk" \
+    -DCMAKE_SYSTEM_NAME=Linux \
+    -DCMAKE_SYSTEM_PROCESSOR=aarch64 \
+    -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_C_COMPILER="$CLANG" \
     -DCMAKE_AR="$AR_BIN" \
+    -DCMAKE_RANLIB="$RANLIB_BIN" \
     -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TESTS=OFF \
     -DSDL_VULKAN=OFF -DSDL_HIDAPI=OFF -DSDL_OPENGLES=ON -DSDL_SYSTEM_ICONV=OFF \
     -DCMAKE_C_FLAGS="-I$ROOT/android/native/sdl-shim/include -I$JAVA_HOME/include -I$JAVA_HOME/include/linux" \
     -DCMAKE_SHARED_LINKER_FLAGS="$BUILD/libglshim.a"
-  cmake --build "$SDL_BUILD" -j4
+  cmake --build "$SDL_BUILD" -j"$(nproc 2>/dev/null || echo 4)"
 fi
 SDL_LIB="$(ls "$SDL_BUILD"/libSDL2.so.*.*.* | sort -V | tail -n 1)"
 cp -f "$SDL_LIB" "$WORK/lib/arm64-v8a/libSDL2.so"
@@ -149,6 +211,11 @@ if [ -z "$ANDROID_JAR" ]; then
     unzip -q -o "$DL/platform-35.zip" "android-35/android.jar" -d "$DL/platform35"
     cp "$DL/platform35/android-35/android.jar" "$ANDROID_JAR"
   fi
+fi
+if [ ! -f "$ANDROID_JAR" ]; then
+  echo "ERROR: android.jar not found: $ANDROID_JAR" >&2
+  echo "       Install platforms;android-35 in the SDK or unset ANDROID_JAR to download it." >&2
+  exit 1
 fi
 echo "android.jar: $ANDROID_JAR"
 rm -rf "$WORK/classes" && mkdir -p "$WORK/classes"
