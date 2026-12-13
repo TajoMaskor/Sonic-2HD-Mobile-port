@@ -167,10 +167,16 @@ for f in "${MOD_FILES[@]}"; do copy_file "$f" "$TARGET/mods/$(basename "$f")"; d
 if [ -n "$SHADER_ROOT" ]; then
   while IFS= read -r s; do
     rel="${s#$SHADER_ROOT/}"
-    case "$rel" in
-      shaders/*) rel="${rel#shaders/}" ;;
-      */shaders/*) rel="${rel#*shaders/}" ;;
-    esac
+    # Keep the path relative to the deepest "shaders"/"Shaders" component:
+    # release trees look like S2HD_2.0.1012-rc2/Shaders/halfpipe/x.shader,
+    # while the engine loads "shaders/halfpipe/x.shader". Matching is
+    # case-insensitive so the capitalised "Shaders" folder is flattened too
+    # (no duplicated nested folders).
+    lower="$(printf '%s' "$rel" | tr '[:upper:]' '[:lower:]')"
+    tail="${lower##*shaders/}"
+    if [ "$tail" != "$lower" ]; then
+      rel="${rel:${#lower}-${#tail}}"
+    fi
     mkdir -p "$TARGET/shaders/$(dirname "$rel")"
     copy_file "$s" "$TARGET/shaders/$rel"
   done < <(find "$SHADER_ROOT" -maxdepth 6 -type f -name '*.shader' | sort)
