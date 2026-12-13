@@ -9,13 +9,14 @@ import android.widget.RelativeLayout;
 
 import org.libsdl.app.SDLActivity;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 
 /**
  * Sonic 2 HD Android entry point.
@@ -85,7 +86,7 @@ public class MainActivity extends SDLActivity {
         boolean upToDate = false;
         try {
             if (marker.isFile()) {
-                String v = new String(Files.readAllBytes(marker.toPath()), StandardCharsets.UTF_8);
+                String v = new String(readAllBytes(marker), StandardCharsets.UTF_8);
                 upToDate = MANAGED_VERSION.equals(v.trim());
             }
         } catch (Exception ignored) {
@@ -111,7 +112,7 @@ public class MainActivity extends SDLActivity {
                 copied++;
             }
         }
-        Files.write(marker.toPath(), MANAGED_VERSION.getBytes(StandardCharsets.UTF_8));
+        writeBytes(marker, MANAGED_VERSION.getBytes(StandardCharsets.UTF_8));
         Log.i(TAG, "Copied " + copied + " managed assemblies to " + managedDir.getAbsolutePath());
     }
 
@@ -136,8 +137,25 @@ public class MainActivity extends SDLActivity {
                     + "  mods/     - optional mod *.dat files\n"
                     + "  shaders/  - *.shader files from the original release\n\n"
                     + "Then restart the game.\n";
-            Files.write(readme.toPath(), text.getBytes(StandardCharsets.UTF_8));
+            writeBytes(readme, text.getBytes(StandardCharsets.UTF_8));
         }
         Log.i(TAG, "Game files root: " + root.getAbsolutePath());
+    }
+
+    // java.nio.file is API 26+, the app supports API 24 (Android 7.0).
+    private static byte[] readAllBytes(File file) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (InputStream in = new FileInputStream(file)) {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+        }
+        return out.toByteArray();
+    }
+
+    private static void writeBytes(File file, byte[] data) throws IOException {
+        try (OutputStream os = new FileOutputStream(file)) {
+            os.write(data);
+        }
     }
 }

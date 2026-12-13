@@ -167,7 +167,7 @@ if [ -z "$sdl_lib_before" ] || [ "${FORCE_REBUILD:-0}" = "1" ]; then
     -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TESTS=OFF \
     -DSDL_VULKAN=OFF -DSDL_HIDAPI=OFF -DSDL_OPENGLES=ON -DSDL_SYSTEM_ICONV=OFF \
     -DCMAKE_C_FLAGS="-I$ROOT/android/native/sdl-shim/include -I$JAVA_HOME/include -I$JAVA_HOME/include/linux" \
-    -DCMAKE_SHARED_LINKER_FLAGS="$BUILD/libglshim.a"
+    -DCMAKE_SHARED_LINKER_FLAGS="$BUILD/libglshim.a -Wl,-z,max-page-size=16384"
   cmake --build "$SDL_BUILD" -j"$(nproc 2>/dev/null || echo 4)"
 fi
 SDL_LIB="$(ls "$SDL_BUILD"/libSDL2.so.*.*.* | sort -V | tail -n 1)"
@@ -175,10 +175,12 @@ cp -f "$SDL_LIB" "$WORK/lib/arm64-v8a/libSDL2.so"
 python3 "$ROOT/android/tools/patch_elf.py" "$WORK/lib/arm64-v8a/libSDL2.so"
 
 echo "=== [4/8] libmain.so (Mono host, SDL_main) ==="
+# -Wl,-z,max-page-size=16384: load segments must be 16 KiB aligned so the
+# library can be mapped on Android devices with 16 KiB memory pages.
 "$CLANG" -O2 -fPIC -shared "$ROOT/android/native/main.c" -o "$WORK/lib/arm64-v8a/libmain.so" \
   -I"$SDL_BUILD/include/SDL2" -I"$SDL_BUILD/include-config-release/SDL2" \
   -I"$SDL_BUILD/include" -I"$SDL_BUILD/include-config-release" \
-  -L"$SDL_BUILD" -lSDL2 -llog -landroid -ldl
+  -L"$SDL_BUILD" -lSDL2 -llog -landroid -ldl -Wl,-z,max-page-size=16384
 python3 "$ROOT/android/tools/patch_elf.py" "$WORK/lib/arm64-v8a/libmain.so"
 
 # Mono runtime native libraries (loaded by soname from the APK lib dir)
@@ -238,28 +240,101 @@ aapt2 link -o "$WORK/base.apk" \
 python3 - "$WORK/base.apk" "$WORK/unsigned.apk" "$WORK/dex/classes.dex" "$WORK/lib" <<'PY'
 import sys, zipfile, os
 base, out, dex, libdir = sys.argv[1:5]
-with zipfile.ZipFile(base) as zin, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zout:
+DATE = (1980, 1, 1, 0, 0, 0)
+def entry(name, data, ctype, ext_attr=0o100644 << 16):
+    zi = zipfile.ZipInfo(name, DATE)
+    zi.compress_type = ctype
+    zi.external_attr = ext_attr
+    zi.create_system = 3  # unix
+    return zi, data
+with zipfile.ZipFile(base) as zin, zipfile.ZipFile(out, "w") as zout:
     for info in zin.infolist():
-        zout.writestr(info.filename, zin.read(info.filename))
-    zout.write(dex, "classes.dex")
-    for name in sorted(os.listdir(os.path.join(libdir, "arm64-v8a"))):
-        zout.write(os.path.join(libdir, "arm64-v8a", name), f"lib/arm64-v8a/{name}")
+        data = zin.read(info.filename)
+        # resources.arsc MUST be stored uncompressed: with targetSdk >= 30
+        # (R / Android 11+) the package manager rejects a compressed one with
+        # INSTALL_PARSE_FAILED_RESOURCES_ARSC_COMPRESSED ("App not installed").
+        ctype = zipfile.ZIP_STORED if info.filename == "resources.arsc" else info.compress_type
+        zi, data = entry(info.filename, data, ctype, info.external_attr)
+        zout.writestr(zi, data)
+    with open(dex, "rb") as fh:
+        zi, data = entry("classes.dex", fh.read(), zipfile.ZIP_DEFLATED)
+        zout.writestr(zi, data)
+    # Native libraries are stored uncompressed so they can be page-aligned
+    # and mmapped directly (and so the loader sees 16 KiB-aligned ELF).
+    libdir = os.path.join(libdir, "arm64-v8a")
+    for name in sorted(os.listdir(libdir)):
+        with open(os.path.join(libdir, name), "rb") as fh:
+            zi, data = entry(f"lib/arm64-v8a/{name}", fh.read(), zipfile.ZIP_STORED)
+            zout.writestr(zi, data)
 print("unsigned apk written:", out)
 PY
 
-python3 "$ROOT/android/tools/zipalign.py" 4 "$WORK/unsigned.apk" "$WORK/aligned.apk"
+python3 "$ROOT/android/tools/zipalign.py" -p 4 "$WORK/unsigned.apk" "$WORK/aligned.apk"
 
 echo "=== [8/8] sign + verify ==="
-KEYSTORE="$BUILD/debug.keystore"
+# Stable signing key: the checked-in debug keystore is the same on every
+# build, so an APK can be installed as an update over a previous one.
+# (A freshly generated key per CI run makes Android refuse the update with
+# "App not installed" / INSTALL_FAILED_UPDATE_INCOMPATIBLE.)
+KEYSTORE="${KEYSTORE:-$ROOT/android/debug.keystore}"
+KS_ALIAS="${KS_ALIAS:-androiddebugkey}"
+KS_PASS="${KS_PASS:-android}"
+KEY_PASS="${KEY_PASS:-android}"
 if [ ! -f "$KEYSTORE" ]; then
-  keytool -genkeypair -keystore "$KEYSTORE" -alias androiddebugkey -keyalg RSA -keysize 2048 \
-    -validity 10000 -storepass android -keypass android \
+  echo "Generating debug keystore at $KEYSTORE (first run only)"
+  keytool -genkeypair -keystore "$KEYSTORE" -alias "$KS_ALIAS" -keyalg RSA -keysize 2048 \
+    -validity 10000 -storepass "$KS_PASS" -keypass "$KEY_PASS" \
     -dname "CN=Android Debug,O=Android,C=US"
 fi
 OUT_APK="$DIST/S2HD-android-arm64.apk"
-apksigner sign --ks "$KEYSTORE" --ks-pass pass:android --key-pass pass:android \
+# v1 (JAR) is kept for maximum installer compatibility; v2/v3 are what
+# Android 7+/9+ actually verify.
+apksigner sign --ks "$KEYSTORE" --ks-key-alias "$KS_ALIAS" \
+  --ks-pass "pass:$KS_PASS" --key-pass "pass:$KEY_PASS" \
+  --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
   --out "$OUT_APK" "$WORK/aligned.apk"
-apksigner verify --print-certs "$OUT_APK" | head -n 5
+
+echo "--- apk signature schemes ---"
+apksigner verify --verbose --print-certs "$OUT_APK" | grep -E "Verifies|Verified using|Signer: certificate" | head -n 8
+
+echo "--- zip layout (install-critical) ---"
+python3 - "$OUT_APK" <<'PY'
+import sys, zipfile
+apk = sys.argv[1]
+with zipfile.ZipFile(apk) as z:
+    arsc = z.getinfo("resources.arsc")
+    off = arsc.header_offset + 30 + len(arsc.filename.encode()) + len(arsc.extra)
+    assert arsc.compress_type == zipfile.ZIP_STORED, "resources.arsc must be stored uncompressed"
+    assert off % 4 == 0, f"resources.arsc not 4-byte aligned (offset {off})"
+    print(f"resources.arsc: stored, offset {off} (4-byte aligned)")
+    for info in z.infolist():
+        if info.filename.startswith("lib/") and info.filename.endswith(".so"):
+            off = info.header_offset + 30 + len(info.filename.encode()) + len(info.extra)
+            assert info.compress_type == zipfile.ZIP_STORED, f"{info.filename} is compressed"
+            assert off % 16384 == 0, f"{info.filename} not 16 KiB aligned (offset {off})"
+            print(f"{info.filename}: stored, offset {off} (16 KiB aligned)")
+PY
+
+echo "--- ELF load alignment (16 KiB page support) ---"
+for so in "$WORK"/lib/arm64-v8a/*.so; do
+  # PT_LOAD p_align is at byte offset 8 of each 56-byte program header.
+  python3 - "$so" <<'PY'
+import struct, sys
+p = sys.argv[1]
+with open(p, "rb") as fh:
+    d = fh.read()
+assert d[:4] == b"\x7fELF" and d[4] == 2 and d[5] == 1, f"{p}: not ELF64 LE"
+phoff = struct.unpack_from("<Q", d, 32)[0]
+phentsize = struct.unpack_from("<H", d, 54)[0]
+phnum = struct.unpack_from("<H", d, 56)[0]
+aligns = [struct.unpack_from("<Q", d, phoff + i * phentsize + 48)[0]
+          for i in range(phnum)
+          if struct.unpack_from("<I", d, phoff + i * phentsize)[0] == 1]
+assert aligns and min(aligns) >= 0x4000, f"{p}: PT_LOAD alignment {aligns} < 16 KiB"
+PY
+done
+echo "all native libraries are 16 KiB-page compatible"
+
 echo "APK: $OUT_APK ($(du -h "$OUT_APK" | cut -f1))"
 aapt2 dump badging "$OUT_APK" | head -n 12
 unzip -l "$OUT_APK" | grep -E "lib/arm64-v8a|classes.dex|AndroidManifest|resources.arsc" | head -n 20

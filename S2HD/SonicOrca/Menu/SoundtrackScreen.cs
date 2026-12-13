@@ -297,7 +297,7 @@ namespace SonicOrca.Menu
                 lock (this._loadTrackSync)
                     this._loadedTrackSampleInstance = this._loadedTrackResourceSession.ResourceTree[resourceKey].Resource.Identifier != ResourceTypeIdentifier.SampleInfo ? new SampleInstance(this._gameContext.Audio, this._loadedTrackResourceSession.ResourceTree.GetLoadedResource<Sample>(resourceKey)) : new SampleInstance(this._gameContext.Audio, this._loadedTrackResourceSession.ResourceTree.GetLoadedResource<SampleInfo>(resourceKey));
             }
-            catch (Exception ex)
+            catch (Exception)
             {
                 this._loadedTrackResourceKey = (string)null;
             }

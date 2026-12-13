@@ -99,7 +99,6 @@ namespace S2HD
                     this._optionsMenu.Update();
                     yield return updateResult;
                 }
-                IEnumerator<UpdateResult> enumerator = null;
                 flag = this._levelGameState.Completed;
                 if (flag)
                 {
@@ -112,7 +111,6 @@ namespace S2HD
                 }
             }
             while (flag);
-            yield break;
             yield break;
         }
 

@@ -342,7 +342,7 @@ namespace SonicOrca.Drawing.LevelRendering
               argbData = texture.GetArgbData();
             }
           }
-          catch (Exception ex)
+          catch (Exception)
           {
             return;
           }
@@ -357,7 +357,7 @@ namespace SonicOrca.Drawing.LevelRendering
               }
             }
           }
-          catch (Exception ex)
+          catch (Exception)
           {
           }
         }

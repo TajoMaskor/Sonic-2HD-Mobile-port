@@ -22,10 +22,14 @@ captures/
 *.aab
 local.properties
 
-# Signing keys / secrets (CI uses its own ephemeral debug keystore)
+# Signing keys / secrets
 *.keystore
 *.jks
 *.p12
+# ...except the well-known debug key: the CI build must be signed with the
+# SAME key on every run, otherwise installing an update over the previous
+# build fails with "App not installed" (signature mismatch).
+!android/debug.keystore
 
 # --- Local caches and temporary files ------------------------------------
 *.log

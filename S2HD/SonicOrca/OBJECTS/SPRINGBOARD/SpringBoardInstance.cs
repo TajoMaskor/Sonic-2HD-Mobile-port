@@ -111,7 +111,6 @@ namespace SONICORCA.OBJECTS.SPRINGBOARD
             foreach (ICharacter standingCharacter in this.GetStandingCharacters())
             {
               Vector2i position2;
-              bool flag2;
               double num1;
               if (!this._flipX)
               {
@@ -120,8 +119,6 @@ namespace SONICORCA.OBJECTS.SPRINGBOARD
                 position2 = this.Position;
                 int x6 = position2.X;
                 int num2 = 132 + MathX.Clamp(-132, x5 - x6, 110);
-                if (num2 >= 32 /*0x20*/)
-                  flag2 = true;
                 num1 = MathX.Lerp(-16.0, -32.0, (double) (num2 - 32 /*0x20*/) / 210.0);
               }
               else
@@ -131,8 +128,6 @@ namespace SONICORCA.OBJECTS.SPRINGBOARD
                 position2 = this.Position;
                 int x8 = position2.X;
                 int num3 = 110 + MathX.Clamp(-110, x7 - x8, 132);
-                if (num3 < 210)
-                  flag2 = true;
                 num1 = MathX.Lerp(-16.0, -32.0, (double) (210 - num3) / 210.0);
               }
               if (num1 != 0.0)

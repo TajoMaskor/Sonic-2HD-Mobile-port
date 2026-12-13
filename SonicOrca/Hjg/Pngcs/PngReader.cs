@@ -113,7 +113,7 @@ namespace Hjg.Pngcs
           {
             this.idatIstream.Close();
           }
-          catch (Exception ex)
+          catch (Exception)
           {
           }
           this.ReadLastChunks();
@@ -129,7 +129,7 @@ namespace Hjg.Pngcs
           {
             this.idatIstream.Close();
           }
-          catch (Exception ex)
+          catch (Exception)
           {
           }
           this.CurrentChunkGroup = 6;
@@ -616,7 +616,8 @@ namespace Hjg.Pngcs
         try
         {
           do
-            ;
+          {
+          }
           while (this.iIdatCstream.Read(this.rowbfilter, 0, this.rowbfilter.Length) >= 0);
         }
         catch (IOException ex)

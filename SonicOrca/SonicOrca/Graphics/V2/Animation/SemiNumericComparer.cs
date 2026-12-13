@@ -35,7 +35,7 @@ namespace SonicOrca.Graphics.V2.Animation
           Convert.ToInt32(value.ToString());
           return true;
         }
-        catch (FormatException ex)
+        catch (FormatException)
         {
           return false;
         }

@@ -40,7 +40,7 @@ namespace SonicOrca.SDL2
             GL.AttachShader(program, shader.Id);
           GL.LinkProgram(program);
           int @params;
-          GL.GetProgram(program, ProgramParameter.LinkStatus, out @params);
+          GL.GetProgram(program, GetProgramParameterName.LinkStatus, out @params);
           if (@params != 1)
             throw new Exception(GL.GetProgramInfoLog(program));
           this._context.ShaderPrograms.Add((IShaderProgram) this);

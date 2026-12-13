@@ -50,7 +50,7 @@ namespace SonicOrca.Core.Network
           }
           specialisedPacket = Packet.CreateSpecialisedPacket(packetType, data);
         }
-        catch (NetworkException ex)
+        catch (NetworkException)
         {
           throw;
         }
@@ -75,7 +75,7 @@ namespace SonicOrca.Core.Network
           byte[] data = destinationArray2;
           return Packet.CreateSpecialisedPacket((PacketType) num, data);
         }
-        catch (NetworkException ex)
+        catch (NetworkException)
         {
           throw;
         }

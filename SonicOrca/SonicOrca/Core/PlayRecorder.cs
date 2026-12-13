@@ -96,7 +96,7 @@ namespace SonicOrca.Core
           nextEntry.AnimationFrameIndex = (int) binaryReader.ReadInt16();
           nextEntry.Angle = binaryReader.ReadSingle();
         }
-        catch (EndOfStreamException ex)
+        catch (EndOfStreamException)
         {
           this.EndPlaying();
           return (PlayRecorder.Entry) null;

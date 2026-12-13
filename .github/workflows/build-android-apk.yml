@@ -93,9 +93,18 @@ jobs:
         run: |
           export PATH="$(ls -d "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/build-tools/*/ | sort -V | tail -n 1):$PATH"
           test -f dist/S2HD-android-arm64.apk
-          apksigner verify dist/S2HD-android-arm64.apk
+          apksigner verify --verbose dist/S2HD-android-arm64.apk
           aapt2 dump badging dist/S2HD-android-arm64.apk | head -n 12
-          unzip -l dist/S2HD-android-arm64.apk | grep -E 'lib/arm64-v8a/lib(SDL2|main|monosgen)\.so|classes\.dex'
+          unzip -l dist/S2HD-android-arm64.apk | grep -E 'lib/arm64-v8a/lib(SDL2|main|monosgen)\.so|classes\.dex|resources\.arsc'
+          # Android 11+ (targetSdk >= 30) rejects an APK whose resources.arsc
+          # is compressed (INSTALL_PARSE_FAILED_RESOURCES_ARSC_COMPRESSED).
+          python3 - <<'PY'
+          import zipfile
+          with zipfile.ZipFile("dist/S2HD-android-arm64.apk") as z:
+              arsc = z.getinfo("resources.arsc")
+              assert arsc.compress_type == zipfile.ZIP_STORED, "resources.arsc is compressed"
+          print("resources.arsc: stored uncompressed (OK)")
+          PY
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v6

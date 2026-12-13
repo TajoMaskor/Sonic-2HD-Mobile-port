@@ -104,7 +104,7 @@ namespace SonicOrca.Resources
             resource.LoadedResource.OnLoaded();
           session1._loadedResources.UnionWith((IEnumerable<Resource>) localLoaded);
         }
-        catch (Exception ex)
+        catch (Exception)
         {
           foreach (Resource resource in localLoaded)
             resource.Unload();

@@ -76,7 +76,7 @@ namespace SonicOrca.Resources
               else
                 await Task.WhenAll(((IEnumerable<Resource>) loadArguments.Dependencies).Select<Resource, Task>((Func<Resource, Task>) (x => resource.LoadChildResourceAsync(session1, x, level1, ct1))).ToArray<Task>());
             }
-            catch (Exception ex)
+            catch (Exception)
             {
               throw;
             }

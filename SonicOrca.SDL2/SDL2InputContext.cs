@@ -150,7 +150,8 @@ namespace SonicOrca.SDL2
           }
         }
         do
-          ;
+        {
+        }
         while (SDL.SDL_PollEvent(out _event) != 0);
         int numkeys;
         IntPtr keyboardState1 = SDL.SDL_GetKeyboardState(out numkeys);
