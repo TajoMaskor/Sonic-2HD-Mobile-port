@@ -42,6 +42,10 @@ import java.io.InputStream;
  *
  * Sprites are cut from android/touch_controls.png (round pad bases, golden
  * direction ring, pause icon and arrow glyph).
+ *
+ * Button semantics: D-pad = navigation/movement, A = jump + menu confirm,
+ * B = secondary action + menu back, pause = pause + menu select, gear =
+ * HUD settings. Android Back is forwarded as Escape by MainActivity.
  */
 public class TouchOverlayView extends View {
 
@@ -58,12 +62,13 @@ public class TouchOverlayView extends View {
     private static final int B_START = 1 << 6;
 
     private static final int[] BITS = {B_UP, B_DOWN, B_LEFT, B_RIGHT, B_JUMP, B_ACTION, B_START};
-    // Scancodes read by SonicOrca.Controller for player 1:
-    // arrows, S = Action2 (jump), A = Action1, Enter = start.
+    // Scancodes read by SonicOrca.Controller for player 1 and by the menus:
+    // arrows navigate, A = jump / confirm, S = secondary action / menu back,
+    // Enter = pause / menu select.
     private static final int[] KEYS = {
             KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
-            KeyEvent.KEYCODE_S, KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_ENTER
+            KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_S, KeyEvent.KEYCODE_ENTER
     };
 
     private static final int CTRL_NONE = 0;
@@ -583,14 +588,17 @@ public class TouchOverlayView extends View {
         drawArrow(canvas, layout.dpadCx, layout.dpadCy + offset, 270, arrowSize,
                 (mask & B_DOWN) != 0 ? GOLD : WHITE, alpha((mask & B_DOWN) != 0 ? 255 : 200));
 
-        // --- jump ----------------------------------------------------------
+        // --- A: jump in game, confirm in menus ------------------------------
         drawCircleBase(canvas, jumpBase, layout.jumpCx, layout.jumpCy, layout.jumpR);
         boolean jumpHeld = (mask & B_JUMP) != 0;
-        drawArrow(canvas, layout.jumpCx, layout.jumpCy, 90, layout.jumpR * 0.95f,
-                jumpHeld ? GOLD : WHITE, alpha(jumpHeld ? 255 : 235));
+        textPaint.setColor(jumpHeld ? GOLD : WHITE);
+        textPaint.setAlpha(alpha(jumpHeld ? 255 : 235));
+        textPaint.setTextSize(layout.jumpR * 1.15f);
+        canvas.drawText("A", layout.jumpCx,
+                layout.jumpCy - (textPaint.ascent() + textPaint.descent()) / 2f, textPaint);
         if (jumpHeld) drawHeldRing(canvas, layout.jumpCx, layout.jumpCy, layout.jumpR * 0.9f);
 
-        // --- secondary action ----------------------------------------------
+        // --- B: secondary action in game, back in menus ---------------------
         drawCircleBase(canvas, actionBase, layout.actionCx, layout.actionCy, layout.actionR);
         boolean actionHeld = (mask & B_ACTION) != 0;
         textPaint.setColor(actionHeld ? GOLD : WHITE);
@@ -598,6 +606,10 @@ public class TouchOverlayView extends View {
         textPaint.setTextSize(layout.actionR * 1.1f);
         canvas.drawText("B", layout.actionCx,
                 layout.actionCy - (textPaint.ascent() + textPaint.descent()) / 2f, textPaint);
+        // Small left chevron: B doubles as "back" in the menus.
+        drawArrow(canvas, layout.actionCx, layout.actionCy + layout.actionR * 0.62f, 180,
+                layout.actionR * 0.45f, actionHeld ? GOLD : WHITE,
+                alpha(actionHeld ? 255 : 170));
         if (actionHeld) drawHeldRing(canvas, layout.actionCx, layout.actionCy, layout.actionR * 0.9f);
 
         // --- pause / start -------------------------------------------------

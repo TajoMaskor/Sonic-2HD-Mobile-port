@@ -107,7 +107,7 @@ internal class SettingListMenuViewPresenter : IMenuViewPresenter
         gamePadInputState = pressed.GamePad[0];
         if (!gamePadInputState.South)
         {
-          if (!input.Pressed.Keyboard[41])
+          if (!input.Pressed.Keyboard[41] && !input.Pressed.Keyboard[22] && !input.Pressed.Keyboard[4])
           {
             gamePadInputState = pressed.GamePad[0];
             if (!gamePadInputState.Select)

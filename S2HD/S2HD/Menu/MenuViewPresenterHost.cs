@@ -39,6 +39,13 @@ internal class MenuViewPresenterHost
 
   public object CurrentViewModelTag => this._viewModel.Tag;
 
+  /// <summary>
+  /// True when the last NavigateBack came from the root of this host (the
+  /// view-model stack was empty): the caller can then leave the menu
+  /// entirely instead of just resetting an animation.
+  /// </summary>
+  public bool BackAtRoot { get; private set; }
+
   public MenuViewPresenterHost(
     MenuViewPresenterFactory viewPresenterFactory,
     IMenuViewModel initialViewModel,
@@ -69,6 +76,7 @@ internal class MenuViewPresenterHost
   {
     if (this._viewModelStack.Count == 0)
     {
+      this.BackAtRoot = true;
       EventHandler navigateBack = this.NavigateBack;
       if (navigateBack == null)
         return;
@@ -76,6 +84,7 @@ internal class MenuViewPresenterHost
     }
     else
     {
+      this.BackAtRoot = false;
       this.SetViewModel(this._viewModelStack.Pop());
       if (!(this.NavigateBack.Target.GetType() != typeof (OptionsGameState)))
         return;

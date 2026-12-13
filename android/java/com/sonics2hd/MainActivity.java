@@ -4,9 +4,11 @@ import android.app.AlertDialog;
 import android.content.DialogInterface;
 import android.content.pm.ActivityInfo;
 import android.content.res.AssetManager;
+import android.content.res.Configuration;
 import android.os.Build;
 import android.os.Bundle;
 import android.util.Log;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -74,9 +76,9 @@ public class MainActivity extends SDLActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        // The game is landscape only; sensorLandscape keeps both landscape
-        // directions available when the device is flipped.
-        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+        // Hard landscape lock: the game is never playable in portrait, even
+        // when the system rotation lock / auto-rotate setting says otherwise.
+        lockLandscape();
         applyFullscreenImmersive();
         try {
             prepareManagedAssemblies();
@@ -105,7 +107,45 @@ public class MainActivity extends SDLActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        // Re-assert the lock: returning from the background or a system UI
+        // that changed the requested orientation must not leave the game in
+        // portrait.
+        lockLandscape();
         applyFullscreenImmersive();
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        if (newConfig.orientation != Configuration.ORIENTATION_LANDSCAPE) {
+            lockLandscape();
+        }
+        applyFullscreenImmersive();
+    }
+
+    private void lockLandscape() {
+        try {
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+        } catch (Throwable t) {
+            Log.w(TAG, "Could not lock landscape orientation", t);
+        }
+    }
+
+    /**
+     * The Android Back button is forwarded to the game as Escape: menus use
+     * it to leave the current (sub)menu, the pause menu closes on it, and a
+     * level turns it into the pause menu. Finishing the activity on Back made
+     * it impossible to leave a menu without killing the game.
+     */
+    @Override
+    public void onBackPressed() {
+        try {
+            SDLActivity.onNativeKeyDown(KeyEvent.KEYCODE_ESCAPE);
+            SDLActivity.onNativeKeyUp(KeyEvent.KEYCODE_ESCAPE);
+        } catch (Throwable t) {
+            Log.w(TAG, "Could not forward Back to the game", t);
+            super.onBackPressed();
+        }
     }
 
     /**

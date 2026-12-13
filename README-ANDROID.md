@@ -7,9 +7,9 @@ Mobile build of [S2HD](https://github.com/SonicOrcaModding/S2HD) on top of the
 
 * Package: `com.sonicorca.s2hd`
 * ABI: **arm64-v8a only**, minSdk 24, targetSdk 35
-* Orientation: **sensor landscape**, edge-to-edge **immersive fullscreen**
+* Orientation: **landscape hard lock**, edge-to-edge **immersive fullscreen**
   (status/navigation bars hidden; locked in the manifest and re-applied by
-  the activity on focus)
+  the activity on start, resume and configuration changes)
 * Managed runtime: **.NET 10** (`net10.0`), embedded Mono VM
   (Microsoft.NETCore.App.Runtime.Mono android-arm64 10.0.0)
 * Native: SDL2 2.32 (Android video/EGL OpenGL ES, OpenSLES/AAudio audio,
@@ -182,21 +182,27 @@ folders it searched instead of failing later.
 
 * **Touch overlay** (drawn over the game, sprites from
   `android/touch_controls.png`): large analogue D-pad (bottom-left, eight
-  directions while sliding), **jump** + **B** action (bottom-right) and
-  **pause/start** (top-right). One `TouchOverlayView` tracks every finger by
+  directions while sliding), **A** = jump/confirm and **B** =
+  secondary action/menu back (bottom-right), **pause/start** (top-right).
+  One `TouchOverlayView` tracks every finger by
   pointer id, ORs their button masks and sends only the changed bits to SDL
   (`SDLActivity.onNativeKeyDown/Up`), so several controls can be held at once
   and a lifted finger can never leave a key stuck. The gear next to pause
   opens size / opacity / visibility settings (stored in SharedPreferences).
   `SDL2InputContext` no longer duplicates the touch mapping; physical pads and
   keyboards work as before.
+* **Android Back** is forwarded to the game as Escape: it leaves a menu or
+  submenu, closes the pause menu (resuming the game) and opens the pause menu
+  from a level.
 * **Physical gamepad / keyboard**: SDL game-controller and keyboard input are
   unchanged from desktop.
 * Fullscreen toggle and other desktop keys keep their original bindings.
 
 ## Android-specific code changes
 
-* `android/java/com/sonics2hd/MainActivity` — sensor-landscape lock and
+* `android/java/com/sonics2hd/MainActivity` — landscape hard lock (manifest +
+  re-applied on start/resume/configuration change), Android Back forwarded to
+  the game as Escape, and
   immersive sticky fullscreen (`WindowInsetsController` on Android 11+,
   `SYSTEM_UI_FLAG_*` fallback), drawing under the display cutout and
   re-applying the flags whenever the window regains focus.

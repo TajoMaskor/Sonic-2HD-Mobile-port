@@ -188,10 +188,22 @@ internal class OptionsMenu : IDisposable
 
   private void NavigateBackHandler(object sender, EventArgs e)
   {
-    if (this._currentComposition == this._menuPopInComposition || this._currentComposition == this._subMenuOptionsPopInComposition)
+    if (this._viewPresenterHost != null && this._viewPresenterHost.BackAtRoot)
+    {
+      // Back at the top level of the pause menu leaves it: resume the game
+      // instead of ignoring the press (which used to leave the player stuck
+      // in the pause screen unless RESUME was highlighted).
+      EventHandler onResume = this.OnResume;
+      if (onResume != null)
+        onResume((object) this, EventArgs.Empty);
+      return;
+    }
+    if (this._currentComposition == this._menuPopInComposition)
       return;
     this.ResetCompositions();
-    this._currentComposition = this._subMenuOptionsPopInComposition;
+    this._currentComposition = this._currentComposition == this._subMenuOptionsPopInComposition
+      ? this._menuPopInComposition
+      : this._subMenuOptionsPopInComposition;
   }
 
   private void ResetCompositions()

@@ -59,7 +59,7 @@ internal class ListMenuViewPresenter : IMenuViewPresenter
     GamePadInputState gamePadInputState;
     Vector2i pov;
     Vector2 leftAxis;
-    if (!input.Pressed.Keyboard[41])
+    if (!input.Pressed.Keyboard[41] && !input.Pressed.Keyboard[22])
     {
       gamePadInputState = pressed.GamePad[0];
       if (!gamePadInputState.Select)
@@ -67,7 +67,7 @@ internal class ListMenuViewPresenter : IMenuViewPresenter
         gamePadInputState = pressed.GamePad[0];
         if (!gamePadInputState.East)
         {
-          if (!input.Pressed.Keyboard[40])
+          if (!input.Pressed.Keyboard[40] && !input.Pressed.Keyboard[4])
           {
             gamePadInputState = pressed.GamePad[0];
             if (!gamePadInputState.Start)

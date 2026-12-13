@@ -562,7 +562,10 @@ namespace SonicOrca.Core
 
       public void HandleInput()
       {
-        if (this._gameContext.Console.IsOpen || !this._gameContext.Pressed[0].Start)
+        bool inGameBack = this._gameContext.Pressed[0].Start
+            || this._gameContext.Input.Pressed.Keyboard[41]   // Escape / Android Back
+            || this._gameContext.Input.Pressed.Keyboard[270]; // SDL AC_BACK
+        if (this._gameContext.Console.IsOpen || !inGameBack)
           return;
         this.TogglePause();
       }
