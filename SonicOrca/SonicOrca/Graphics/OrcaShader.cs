@@ -34,17 +34,17 @@ namespace SonicOrca.Graphics
 
       private static string ParseShaderFileWithIncludes(string path)
       {
+        // Search the same candidate roots as the game data files; on Android
+        // shaders live next to the copied data folder, not inside the APK.
+        string[] roots = new string[]
+        {
+          Path.GetDirectoryName(Assembly.GetEntryAssembly().Location),
+          Environment.GetEnvironmentVariable("S2HD_DATA_DIR"),
+          AppContext.BaseDirectory,
+          Directory.GetCurrentDirectory()
+        };
         if (!File.Exists(path))
         {
-          // Search the same candidate roots as the game data files; on Android
-          // shaders live next to the copied data folder, not inside the APK.
-          string[] roots = new string[]
-          {
-            Path.GetDirectoryName(Assembly.GetEntryAssembly().Location),
-            Environment.GetEnvironmentVariable("S2HD_DATA_DIR"),
-            AppContext.BaseDirectory,
-            Directory.GetCurrentDirectory()
-          };
           foreach (string root in roots)
           {
             if (string.IsNullOrEmpty(root))
@@ -57,6 +57,10 @@ namespace SonicOrca.Graphics
             }
           }
         }
+        if (!File.Exists(path))
+          throw new FileNotFoundException(
+            "Shader file not found: " + path + "\nCopy the original Sonic 2 HD 'shaders' folder into the game files folder.\nSearched:\n  " +
+            string.Join("\n  ", roots), path);
         StringBuilder stringBuilder = new StringBuilder();
         StreamReader streamReader = new StreamReader(path);
         string str1;

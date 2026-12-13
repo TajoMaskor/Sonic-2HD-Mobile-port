@@ -1,11 +1,14 @@
 package com.sonicorca.s2hd;
 
+import android.app.AlertDialog;
+import android.content.DialogInterface;
 import android.content.res.AssetManager;
 import android.os.Bundle;
 import android.util.Log;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.RelativeLayout;
+import android.widget.Toast;
 
 import org.libsdl.app.SDLActivity;
 
@@ -36,7 +39,21 @@ import java.nio.charset.StandardCharsets;
 public class MainActivity extends SDLActivity {
 
     private static final String TAG = "S2HD";
-    private static final String MANAGED_VERSION = "net10-android-arm64-v1";
+    private static final String MANAGED_VERSION = "net10-android-arm64-v2";
+
+    /**
+     * Marker for the copied managed assemblies. It includes the APK update
+     * time so installing a new build refreshes filesDir/managed instead of
+     * running stale DLLs against the new native libraries.
+     */
+    private String managedVersion() {
+        try {
+            return MANAGED_VERSION + "-" + getPackageManager()
+                    .getPackageInfo(getPackageName(), 0).lastUpdateTime;
+        } catch (Exception e) {
+            return MANAGED_VERSION;
+        }
+    }
 
     @Override
     protected String[] getLibraries() {
@@ -64,6 +81,43 @@ public class MainActivity extends SDLActivity {
         attachTouchOverlay();
     }
 
+    /**
+     * Show an unrecoverable error to the user instead of silently closing.
+     * Called from the native host (libmain.so) and from managed code via
+     * s2hd_show_fatal_message(); the caller blocks until the dialog is
+     * dismissed (Exit terminates the process).
+     */
+    public void showFatalError(final String title, final String message) {
+        Log.e(TAG, (title != null ? title : "Sonic 2 HD") + ": " + message);
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    new AlertDialog.Builder(MainActivity.this)
+                            .setTitle(title != null ? title : "Sonic 2 HD")
+                            .setMessage(message)
+                            .setCancelable(false)
+                            .setPositiveButton("Exit", new DialogInterface.OnClickListener() {
+                                @Override
+                                public void onClick(DialogInterface dialog, int which) {
+                                    finishAffinity();
+                                    System.exit(0);
+                                }
+                            })
+                            .show();
+                } catch (Throwable t) {
+                    Log.e(TAG, "Could not show error dialog", t);
+                    try {
+                        Toast.makeText(MainActivity.this, (title != null ? title + ": " : "") + message,
+                                Toast.LENGTH_LONG).show();
+                    } catch (Throwable ignored) {
+                    }
+                    finish();
+                }
+            }
+        });
+    }
+
     private void attachTouchOverlay() {
         try {
             if (mLayout != null) {
@@ -83,11 +137,12 @@ public class MainActivity extends SDLActivity {
     private void prepareManagedAssemblies() throws IOException {
         File managedDir = new File(getFilesDir(), "managed");
         File marker = new File(managedDir, ".version");
+        String version = managedVersion();
         boolean upToDate = false;
         try {
             if (marker.isFile()) {
                 String v = new String(readAllBytes(marker), StandardCharsets.UTF_8);
-                upToDate = MANAGED_VERSION.equals(v.trim());
+                upToDate = version.equals(v.trim());
             }
         } catch (Exception ignored) {
         }
@@ -112,7 +167,11 @@ public class MainActivity extends SDLActivity {
                 copied++;
             }
         }
-        writeBytes(marker, MANAGED_VERSION.getBytes(StandardCharsets.UTF_8));
+        if (copied == 0) {
+            Log.e(TAG, "No managed assemblies were copied from the APK; not writing the version marker");
+            return;
+        }
+        writeBytes(marker, version.getBytes(StandardCharsets.UTF_8));
         Log.i(TAG, "Copied " + copied + " managed assemblies to " + managedDir.getAbsolutePath());
     }
 

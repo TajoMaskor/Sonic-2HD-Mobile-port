@@ -89,6 +89,34 @@ Output: **`dist/S2HD-android-arm64.apk`**
   one) and all `.so` files are 16 KiB-page aligned (Android 15 devices with
   16 KiB pages).
 
+## Game files and troubleshooting
+
+The APK does not contain the original game data. Copy the Sonic 2 HD
+release files to the app's external files folder:
+
+```
+/sdcard/Android/data/com.sonicorca.s2hd/files/S2HD/
+  data/      *.dat resource files
+  shaders/   *.shader files
+```
+
+If they are missing, the app shows a dialog with this path (and the folders
+it searched) instead of closing silently.
+
+Startup and runtime logs go to logcat:
+
+```bash
+adb logcat -s S2HD S2HD-Native SDL Mono
+```
+
+* `S2HD-Native` — Mono/assembly/SDL host initialisation (`libmain.so`)
+* `S2HD` — managed game code, including OpenGL/GLSL versions and exceptions
+
+Fatal errors are also shown as a dialog on the device. A debug keystore
+(`android/debug.keystore`) is checked in so every build has the same
+signature; if an app signed with another key is already installed,
+uninstall it once.
+
 ELF note: host-built libraries record versioned sonames/RUNPATH from the
 build host; `android/tools/patch_elf.py` rewrites them to the plain sonames
 used inside an APK (`libGLESv2.so`, `libSDL2.so`, …).

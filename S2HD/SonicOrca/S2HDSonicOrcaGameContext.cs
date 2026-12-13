@@ -50,6 +50,11 @@ namespace SonicOrca
 
       public override void Initialise()
       {
+        // Check the user-supplied game files first: if data/*.dat or the
+        // shaders are missing, show a dialog with the expected folder instead
+        // of failing later inside a renderer with a bare FileNotFoundException.
+        string resourceRoot = Program.RequireGameResources();
+        Trace.WriteLine("Game resource root: " + resourceRoot);
         base.Initialise();
         this.CommandLineArguments = new CommandLineArguments((IEnumerable<string>) Program.CommandLineArguments);
         this.Configuration = Program.Configuration;

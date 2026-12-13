@@ -169,7 +169,9 @@ namespace SonicOrca.SDL2
           SDL.SDL_GL_SetAttribute(SDL.SDL_GLattr.SDL_GL_STENCIL_SIZE, 8);
           SDL.SDL_GL_SetAttribute(SDL.SDL_GLattr.SDL_GL_DOUBLEBUFFER, 1);
         }
-        SDL.SDL_GL_SetAttribute(SDL.SDL_GLattr.SDL_GL_MULTISAMPLESAMPLES, 1);
+        // 1 sample is not a valid MSAA setting and can make EGL config
+        // selection fail on some GLES drivers; the game does not need MSAA.
+        SDL.SDL_GL_SetAttribute(SDL.SDL_GLattr.SDL_GL_MULTISAMPLESAMPLES, 0);
         SDL.SDL_GL_SetSwapInterval(1);
         SDL.SDL_DisplayMode mode;
         SDL.SDL_GetDesktopDisplayMode(0, out mode);
@@ -203,7 +205,23 @@ namespace SonicOrca.SDL2
         this.SetOpenTKOpenGLHandle(this._glContext, this._windowHandle);
         this.ContextThread = Thread.CurrentThread;
         this._glGraphicsContext = new GLGraphicsContext(this);
+        this.LogOpenGLInfo();
         this.ShowWindowWithBlackBackground();
+      }
+
+      private void LogOpenGLInfo()
+      {
+        // Diagnostic for startup crashes: GLES 3.0 requires #version 300 es.
+        try
+        {
+          Trace.WriteLine($"OpenGL version: {GL.GetString(StringName.Version)}");
+          Trace.WriteLine($"OpenGL vendor/renderer: {GL.GetString(StringName.Vendor)} / {GL.GetString(StringName.Renderer)}");
+          Trace.WriteLine($"GLSL version: {GL.GetString(StringName.ShadingLanguageVersion)}");
+        }
+        catch (Exception ex)
+        {
+          Trace.WriteLine("Could not query the OpenGL information: " + ex.Message);
+        }
       }
 
       private void SetIconToAssemblyResource()

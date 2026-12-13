@@ -12,6 +12,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Threading;
 
 namespace S2HD
@@ -19,6 +20,32 @@ namespace S2HD
 
     public static class Program
     {
+      // --- Android diagnostics ------------------------------------------------
+      // Managed output is forwarded to logcat (tag S2HD), and unrecoverable
+      // errors are shown by the native host as a dialog instead of vanishing.
+      private const int AndroidLogInfo = 4;
+      private const int AndroidLogError = 6;
+
+      [DllImport("log", EntryPoint = "__android_log_print")]
+      private static extern int AndroidLogPrint(int priority, string tag, string format, string message);
+
+      [DllImport("libmain.so", EntryPoint = "s2hd_show_fatal_message")]
+      private static extern void ShowFatalMessageNative(string title, string message);
+
+      private static void AndroidLog(int priority, string message)
+      {
+        if (!OperatingSystem.IsAndroid() || string.IsNullOrEmpty(message))
+          return;
+        try { AndroidLogPrint(priority, "S2HD", "%s", message); }
+        catch { }
+      }
+
+      private sealed class AndroidTraceListener : TraceListener
+      {
+        public override void Write(string message) => Program.AndroidLog(Program.AndroidLogInfo, message);
+        public override void WriteLine(string message) => Program.AndroidLog(Program.AndroidLogInfo, message);
+      }
+
       public const string BuildConfigurationName = "RELEASE";
       public static Version AppVersion = Assembly.GetExecutingAssembly().GetName().Version;
       public static string AppArchitecture = Environment.Is64BitProcess ? "x64" : "x86";
@@ -90,11 +117,51 @@ namespace S2HD
 
       private static void Main(string[] args)
       {
-        Program.CommandLineArguments = (IReadOnlyList<string>) args;
-        Program.EnsureUserDataDirectoryExists();
-        Program.WriteLogHeader();
-        Program.LoadConfiguration();
-        Program.RunOrFocusGame();
+        try
+        {
+          Program.CommandLineArguments = (IReadOnlyList<string>) args;
+          Program.EnsureUserDataDirectoryExists();
+          Program.WriteLogHeader();
+          Program.LoadConfiguration();
+          Program.RunOrFocusGame();
+        }
+        catch (Exception ex)
+        {
+          // Never let the process disappear without an explanation: log the
+          // full exception and ask the native host to show a dialog.
+          try { Program.LogException(ex); } catch { }
+          Program.ShowErrorMessageBox(ex.Message);
+        }
+      }
+
+      /// <summary>
+      /// Returns the first root that contains the original game files
+      /// (data/*.dat and shaders/*.shader) or throws an explanatory
+      /// exception listing the folders that were searched.
+      /// </summary>
+      public static string RequireGameResources()
+      {
+        List<string> searched = new List<string>();
+        foreach (string root in Program.GetDataRootCandidates())
+        {
+          if (string.IsNullOrEmpty(root))
+            continue;
+          searched.Add(root);
+          string dataDir = Directory.Exists(Path.Combine(root, "data")) ? Path.Combine(root, "data") : root;
+          string shadersDir = Path.Combine(root, "shaders");
+          bool hasData = Directory.Exists(dataDir) && Directory.GetFiles(dataDir, "*.dat").Length > 0;
+          bool hasShaders = Directory.Exists(shadersDir) &&
+                            Directory.GetFiles(shadersDir, "*.shader", SearchOption.AllDirectories).Length > 0;
+          if (hasData && hasShaders)
+            return root;
+        }
+        string primary = Program.GetDataRootCandidates().FirstOrDefault(x => !string.IsNullOrEmpty(x)) ?? "<unknown>";
+        throw new InvalidOperationException(
+          "Game files not found.\n\n" +
+          "Copy the original Sonic 2 HD files into:\n" + primary + "\n\n" +
+          "Expected there:\n  data/*.dat\n  shaders/*.shader\n\n" +
+          "Searched folders:\n  " + string.Join("\n  ", searched.Distinct()) + "\n\n" +
+          "On Android this folder is usually:\n/sdcard/Android/data/com.sonicorca.s2hd/files/S2HD/");
       }
 
       private static void EnsureUserDataDirectoryExists()
@@ -224,6 +291,12 @@ namespace S2HD
       {
         Trace.WriteLine("ERROR: " + text);
         Console.Error.WriteLine(text);
+        Program.AndroidLog(Program.AndroidLogError, text);
+        if (OperatingSystem.IsAndroid())
+        {
+          try { Program.ShowFatalMessageNative("Sonic 2 HD", text); }
+          catch (Exception ex) { Trace.WriteLine("Could not show the error dialog: " + ex.Message); }
+        }
 #if WINDOWS_MESSAGE_BOX
         WindowsShell.ShowMessageBox(text, "SonicOrca");
 #endif
@@ -234,6 +307,8 @@ namespace S2HD
         Trace.AutoFlush = true;
         Trace.Listeners.Add((TraceListener) new TextWriterTraceListener(Program.LogPath));
         Trace.Listeners.Add((TraceListener) new ConsoleTraceListener());
+        if (OperatingSystem.IsAndroid())
+          Trace.Listeners.Add((TraceListener) new Program.AndroidTraceListener());
         Trace.WriteLine((object) Environment.OSVersion);
         Trace.WriteLine($"SonicOrca {Program.AppVersion} [{"RELEASE"} {Program.AppArchitecture}]");
         Trace.WriteLine(DateTime.Now.ToString("dd MMMM yyyy @ hh:mm tt"));
