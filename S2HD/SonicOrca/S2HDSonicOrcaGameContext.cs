@@ -78,18 +78,31 @@ namespace SonicOrca
         bool loadedData = false;
         foreach (string root in Program.GetDataRootCandidates())
         {
-          string dataDir = Directory.Exists(Path.Combine(root, "data")) ? Path.Combine(root, "data") : root;
-          if (Directory.Exists(dataDir) && Directory.GetFiles(dataDir, "*.dat").Length > 0)
+          try
           {
-            this.LoadResourceFiles(dataDir);
-            loadedData = true;
-            Trace.WriteLine($"Loaded game resources from {dataDir}");
+            string dataDir = Path.Combine(root, "data");
+            if (Program.TryGetDatFiles(dataDir, out _))
+            {
+              this.LoadResourceFiles(dataDir);
+              loadedData = true;
+              Trace.WriteLine($"Loaded game resources from {dataDir}");
+            }
+            else if (Program.TryGetDatFiles(root, out _))
+            {
+              this.LoadResourceFiles(root);
+              loadedData = true;
+              Trace.WriteLine($"Loaded game resources from {root}");
+            }
+            if (bool.TryParse(this.Configuration.GetProperty("general", "use_mods", "true"), out bool useMods) && useMods)
+            {
+              string modsDir = Path.Combine(root, "mods");
+              if (Directory.Exists(modsDir))
+                this.LoadResourceFiles(modsDir);
+            }
           }
-          if (bool.TryParse(this.Configuration.GetProperty("general", "use_mods", "true"), out bool useMods) && useMods)
+          catch (Exception ex) when (ex is UnauthorizedAccessException || ex is IOException)
           {
-            string modsDir = Path.Combine(root, "mods");
-            if (Directory.Exists(modsDir))
-              this.LoadResourceFiles(modsDir);
+            Trace.WriteLine($"Skipping unreadable game files folder {root}: {ex.Message}");
           }
         }
         if (!loadedData)

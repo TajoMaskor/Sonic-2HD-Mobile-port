@@ -99,6 +99,12 @@ namespace S2HD
           candidates.Add(fromEnv);
           candidates.Add(Path.Combine(fromEnv, ".."));
         }
+        if (OperatingSystem.IsAndroid())
+        {
+          // getExternalFilesDir(null)/S2HD as prepared by MainActivity; the
+          // native host normally exports it as S2HD_DATA_DIR already.
+          candidates.Add("/storage/emulated/0/Android/data/com.sonicorca.s2hd/files/S2HD");
+        }
         string entryDir = Path.GetDirectoryName(Assembly.GetEntryAssembly()?.Location ?? string.Empty);
         if (!string.IsNullOrEmpty(entryDir))
         {
@@ -108,7 +114,52 @@ namespace S2HD
         }
         candidates.Add(AppContext.BaseDirectory);
         candidates.Add(Directory.GetCurrentDirectory());
-        return candidates;
+        return candidates.Where(IsUsableDataRoot).Distinct().ToList();
+      }
+
+      /// <summary>
+      /// A data root must be a real directory below a filesystem root. On
+      /// Android the process current directory is "/", so without this filter
+      /// Path.Combine("/", "data") probes the system "/data" directory and
+      /// fails with "Access to the path '/data' is denied".
+      /// </summary>
+      private static bool IsUsableDataRoot(string path)
+      {
+        if (string.IsNullOrWhiteSpace(path))
+          return false;
+        string full;
+        try { full = Path.GetFullPath(path); }
+        catch { return false; }
+        string root = Path.GetPathRoot(full);
+        if (!string.IsNullOrEmpty(root) &&
+            string.Equals(Path.TrimEndingDirectorySeparator(full),
+                          Path.TrimEndingDirectorySeparator(root),
+                          StringComparison.Ordinal))
+          return false;
+        return true;
+      }
+
+      /// <summary>
+      /// Safe directory probe: unreadable folders (e.g. Android's /data) are
+      /// treated as empty instead of throwing UnauthorizedAccessException.
+      /// </summary>
+      public static bool TryGetDatFiles(string directory, out string[] files)
+      {
+        files = Array.Empty<string>();
+        if (string.IsNullOrEmpty(directory) || !IsUsableDataRoot(directory))
+          return false;
+        try
+        {
+          if (!Directory.Exists(directory))
+            return false;
+          files = Directory.GetFiles(directory, "*.dat");
+          return files.Length > 0;
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException || ex is IOException)
+        {
+          Trace.WriteLine($"Skipping unreadable data folder {directory}: {ex.Message}");
+          return false;
+        }
       }
 
       private static string LogPath => Path.Combine(Program.UserDataDirectory, "sonicorca.log");
@@ -147,11 +198,20 @@ namespace S2HD
           if (string.IsNullOrEmpty(root))
             continue;
           searched.Add(root);
-          string dataDir = Directory.Exists(Path.Combine(root, "data")) ? Path.Combine(root, "data") : root;
+          string dataDir = Path.Combine(root, "data");
+          bool hasData = Program.TryGetDatFiles(dataDir, out _) ||
+                         Program.TryGetDatFiles(root, out _);
           string shadersDir = Path.Combine(root, "shaders");
-          bool hasData = Directory.Exists(dataDir) && Directory.GetFiles(dataDir, "*.dat").Length > 0;
-          bool hasShaders = Directory.Exists(shadersDir) &&
-                            Directory.GetFiles(shadersDir, "*.shader", SearchOption.AllDirectories).Length > 0;
+          bool hasShaders;
+          try
+          {
+            hasShaders = Directory.Exists(shadersDir) &&
+                         Directory.GetFiles(shadersDir, "*.shader", SearchOption.AllDirectories).Length > 0;
+          }
+          catch (Exception ex) when (ex is UnauthorizedAccessException || ex is IOException)
+          {
+            hasShaders = false;
+          }
           if (hasData && hasShaders)
             return root;
         }
@@ -161,7 +221,9 @@ namespace S2HD
           "Copy the original Sonic 2 HD files into:\n" + primary + "\n\n" +
           "Expected there:\n  data/*.dat\n  shaders/*.shader\n\n" +
           "Searched folders:\n  " + string.Join("\n  ", searched.Distinct()) + "\n\n" +
-          "On Android this folder is usually:\n/sdcard/Android/data/com.sonicorca.s2hd/files/S2HD/");
+          "On Android this folder is:\n" +
+          "  /storage/emulated/0/Android/data/com.sonicorca.s2hd/files/S2HD/\n" +
+          "(data/ and shaders/ from the PC version, e.g. via a file manager or adb push).");
       }
 
       private static void EnsureUserDataDirectoryExists()

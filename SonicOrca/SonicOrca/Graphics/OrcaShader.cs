@@ -43,6 +43,9 @@ namespace SonicOrca.Graphics
           AppContext.BaseDirectory,
           Directory.GetCurrentDirectory()
         };
+        // Never treat the filesystem root as a search root: on Android the
+        // current directory is "/" and probing it hits the unreadable /data.
+        roots = roots.Where(OrcaShader.IsUsableSearchRoot).ToArray();
         if (!File.Exists(path))
         {
           foreach (string root in roots)
@@ -84,6 +87,29 @@ namespace SonicOrca.Graphics
           stringBuilder.AppendLine(str1);
         }
         return stringBuilder.ToString();
+      }
+
+      /// <summary>
+      /// True for a non-empty path that is not a filesystem root ("/"), so
+      /// Android's unreadable /data is never probed.
+      /// </summary>
+      private static bool IsUsableSearchRoot(string path)
+      {
+        if (string.IsNullOrEmpty(path))
+          return false;
+        try
+        {
+          string full = Path.GetFullPath(path);
+          string root = Path.GetPathRoot(full);
+          return string.IsNullOrEmpty(root) ||
+                 !string.Equals(Path.TrimEndingDirectorySeparator(full),
+                                Path.TrimEndingDirectorySeparator(root),
+                                StringComparison.Ordinal);
+        }
+        catch
+        {
+          return false;
+        }
       }
 
       public static void Parse(string input, out string vertexOuput, out string fragmentOutput)
