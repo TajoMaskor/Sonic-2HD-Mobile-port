@@ -25,23 +25,10 @@ namespace SonicOrca.SDL2
       private readonly List<IntPtr> _haptic = new List<IntPtr>();
       private SDL.SDL_Event[] events = new SDL.SDL_Event[512 /*0x0200*/];
 
-      // --- Touch controls (Android) -------------------------------------------------
-      // Normalized finger positions (0..1, origin top-left as reported by
-      // Android MotionEvent through SDLActivity). Anchor = position where the
-      // finger went down; current = latest position.
-      private sealed class TouchPoint
-      {
-        public float AnchorX;
-        public float AnchorY;
-        public float X;
-        public float Y;
-      }
-      private readonly Dictionary<long, TouchPoint> _touches = new Dictionary<long, TouchPoint>();
-      // Virtual button zones matching the on-screen overlay drawn by MainActivity:
-      //   A (jump, South) centre (0.86, 0.72), B (East) (0.70, 0.86),
-      //   C (West) (0.70, 0.58), Start (0.50, 0.07). D-pad is anchor-relative
-      // in the bottom-left quadrant.
-      private static bool InZone(float x, float y, float cx, float cy, float r) => Math.Abs(x - cx) <= r && Math.Abs(y - cy) <= r;
+      // Touch controls live in the Java TouchOverlayView (one View, pointer-id
+      // tracking, 8-way D-pad, parallel buttons). It forwards the resulting
+      // virtual pad state to SDL as key events, so no separate SDL_FINGER
+      // mapping is needed here - physical pads/keyboards keep working as-is.
 
       public SDL2InputContext(SDL2Platform platform)
       {
@@ -125,28 +112,6 @@ namespace SonicOrca.SDL2
             case SDL.SDL_EventType.SDL_MOUSEWHEEL:
               num1 = _event.wheel.y;
               break;
-            case SDL.SDL_EventType.SDL_FINGERDOWN:
-            case SDL.SDL_EventType.SDL_FINGERMOTION:
-              {
-                long fid = _event.tfinger.fingerId;
-                TouchPoint tp;
-                if (!_touches.TryGetValue(fid, out tp))
-                {
-                  tp = new TouchPoint();
-                  this._touches[fid] = tp;
-                }
-                if (_event.type == SDL.SDL_EventType.SDL_FINGERDOWN)
-                {
-                  tp.AnchorX = _event.tfinger.x;
-                  tp.AnchorY = _event.tfinger.y;
-                }
-                tp.X = _event.tfinger.x;
-                tp.Y = _event.tfinger.y;
-                break;
-              }
-            case SDL.SDL_EventType.SDL_FINGERUP:
-              this._touches.Remove(_event.tfinger.fingerId);
-              break;
           }
         }
         do
@@ -158,48 +123,6 @@ namespace SonicOrca.SDL2
         bool[] keys = new bool[numkeys];
         for (int ofs = 0; ofs < numkeys; ++ofs)
           keys[ofs] = Marshal.ReadByte(keyboardState1, ofs) > (byte) 0;
-        // --- Virtual touch controls -> keyboard + gamepad (player 1) ---
-        // Scancodes used by SonicOrca.Controller: arrows 80/79/82/81 (L/R/U/D),
-        // A=4 (Action1), S=22 (Action2/jump), D=7 (Action3), Enter=40 (Start).
-        bool touchLeft = false, touchRight = false, touchUp = false, touchDown = false;
-        bool touchA = false, touchB = false, touchC = false, touchStart = false;
-        if (OperatingSystem.IsAndroid())
-        {
-          foreach (TouchPoint tp in this._touches.Values)
-          {
-            if (SDL2InputContext.InZone(tp.X, tp.Y, 0.86f, 0.72f, 0.10f))
-              touchA = true;
-            else if (SDL2InputContext.InZone(tp.X, tp.Y, 0.70f, 0.86f, 0.10f))
-              touchB = true;
-            else if (SDL2InputContext.InZone(tp.X, tp.Y, 0.70f, 0.58f, 0.10f))
-              touchC = true;
-            else if (SDL2InputContext.InZone(tp.X, tp.Y, 0.50f, 0.07f, 0.06f))
-              touchStart = true;
-            else if (tp.AnchorX < 0.35f && tp.AnchorY > 0.45f)
-            {
-              float dx = tp.X - tp.AnchorX;
-              float dy = tp.Y - tp.AnchorY;
-              const float dead = 0.035f;
-              if (dx < -dead) touchLeft = true;
-              else if (dx > dead) touchRight = true;
-              if (dy < -dead) touchUp = true;
-              else if (dy > dead) touchDown = true;
-            }
-          }
-          void SetKey(int scancode, bool down)
-          {
-            if (down && scancode >= 0 && scancode < keys.Length)
-              keys[scancode] = true;
-          }
-          SetKey(80, touchLeft);
-          SetKey(79, touchRight);
-          SetKey(82, touchUp);
-          SetKey(81, touchDown);
-          SetKey(22, touchA);
-          SetKey(7, touchB);
-          SetKey(4, touchC);
-          SetKey(40, touchStart);
-        }
         int x1;
         int y;
         uint mouseState1 = SDL.SDL_GetMouseState(out x1, out y);
@@ -245,29 +168,6 @@ namespace SonicOrca.SDL2
           gamePadInputState.LeftTrigger = this.GetGameControllerAxis(gameController, SDL.SDL_GameControllerAxis.SDL_CONTROLLER_AXIS_TRIGGERLEFT, minTolerance, maxTolerance);
           gamePadInputState.RightTrigger = this.GetGameControllerAxis(gameController, SDL.SDL_GameControllerAxis.SDL_CONTROLLER_AXIS_TRIGGERRIGHT, minTolerance, maxTolerance);
           array[index] = gamePadInputState;
-        }
-        if (OperatingSystem.IsAndroid())
-        {
-          GamePadInputState pad0 = array[0];
-          Vector2i pov = pad0.POV;
-          // touchLeft/Right/Up/Down/A/B/C/Start were computed above and already
-          // folded into the keyboard state; mirror them onto the gamepad so
-          // gamepad-only call sites (menus, logo skip via Start) also work.
-          // Recompute from the keyboard snapshot for simplicity/robustness:
-          System.Collections.Generic.IReadOnlyList<bool> kk = keyboardState2.Keys;
-          if (kk.Count > 82)
-          {
-            if (kk[80]) pov.X = -1;
-            if (kk[79]) pov.X = 1;
-            if (kk[82]) pov.Y = -1;
-            if (kk[81]) pov.Y = 1;
-          }
-          pad0.POV = pov;
-          if (kk.Count > 40 && kk[40]) pad0.Start = true;
-          if (kk.Count > 22 && kk[22]) pad0.South = true;
-          if (kk.Count > 7 && kk[7]) pad0.East = true;
-          if (kk.Count > 4 && kk[4]) pad0.West = true;
-          array[0] = pad0;
         }
         this.CurrentState = new InputState(mouseState2, keyboardState2, array);
         GamePadOutputState[] gamePad = this.OutputState.GamePad;

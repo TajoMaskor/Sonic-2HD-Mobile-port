@@ -180,12 +180,14 @@ folders it searched instead of failing later.
 
 * **Touch overlay** (drawn over the game, sprites from
   `android/touch_controls.png`): large analogue D-pad (bottom-left, eight
-  directions while sliding), **jump** (bottom-right) and **pause/start**
-  (top-right). One `TouchOverlayView` tracks every finger by pointer id and
-  pushes the virtual key state straight into SDL
+  directions while sliding), **jump** + **B** action (bottom-right) and
+  **pause/start** (top-right). One `TouchOverlayView` tracks every finger by
+  pointer id, ORs their button masks and sends only the changed bits to SDL
   (`SDLActivity.onNativeKeyDown/Up`), so several controls can be held at once
-  without an Activity key-event round trip. `SDL2InputContext` still maps
-  `SDL_FINGER*` events for touches that reach the surface directly.
+  and a lifted finger can never leave a key stuck. The gear next to pause
+  opens size / opacity / visibility settings (stored in SharedPreferences).
+  `SDL2InputContext` no longer duplicates the touch mapping; physical pads and
+  keyboards work as before.
 * **Physical gamepad / keyboard**: SDL game-controller and keyboard input are
   unchanged from desktop.
 * Fullscreen toggle and other desktop keys keep their original bindings.

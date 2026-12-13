@@ -1,6 +1,7 @@
 package com.sonicorca.s2hd;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
@@ -9,7 +10,10 @@ import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
 import android.graphics.Rect;
 import android.graphics.RectF;
+import android.graphics.Typeface;
 import android.util.Log;
+import android.util.SparseArray;
+import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
@@ -17,102 +21,130 @@ import android.view.View;
 import org.libsdl.app.SDLActivity;
 
 import java.io.InputStream;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.Map;
-import java.util.Set;
 
 /**
  * On-screen touch controls drawn over the SDL surface.
  *
- * The whole control pad is one View. Every finger is tracked by pointer id and
- * its virtual key state is pushed into SDL immediately through
- * {@link SDLActivity#onNativeKeyDown(int)} / {@link SDLActivity#onNativeKeyUp(int)}
- * (no Activity key-event round trip, no per-frame polling).
+ * Architecture adapted from open-source Android Sonic ports:
+ *  - sonicmania-mobile (RSDKv5 TouchControlsView / TouchPadInputDevice):
+ *    every finger is captured by pointer id, each finger owns one control and
+ *    produces a button bitmask. After each event the masks of all fingers are
+ *    OR-ed; only the difference with the previous aggregate mask is sent to
+ *    the game. Releasing a finger therefore always releases exactly the bits
+ *    it held (no stuck keys), and the D-pad is a 45-degree sector wheel with a
+ *    dead zone, giving the eight directions including the diagonals.
+ *  - sonic-r-android (TouchControlsEditView): normalised control positions,
+ *    per-control scale, opacity and visibility settings.
  *
- * Layout (matches the Sonic 2 mobile style):
- *  - large D-pad (round base + arrows + golden direction ring) bottom-left
- *  - jump button bottom-right, inset so it is never clipped by the screen edge
- *  - pause / start (||) in the top-right corner
+ * For this port the aggregate mask is translated into SDL key events
+ * (SDLActivity.onNativeKeyDown/Up) - the same scancodes SonicOrca.Controller
+ * reads for player 1 - which is immediate and needs no Activity round trip.
  *
- * The D-pad is analogue: while a finger slides, its direction is recomputed
- * from the offset to the pad centre, so all eight directions (including
- * Down+Left and Down+Right) are produced by holding both arrow keys. Several
- * fingers can hold different controls at the same time (e.g. Left + Jump).
+ * Sprites are cut from android/touch_controls.png (round pad bases, golden
+ * direction ring, pause icon and arrow glyph).
  */
 public class TouchOverlayView extends View {
 
     private static final String TAG = "S2HD";
+    private static final String PREFS = "s2hd_touch_controls";
 
-    // Virtual key codes fed to SDL. These are the scancodes the game's
-    // Controller already reads for player 1 (arrows, S = jump, Enter = start).
-    private static final int KEY_UP = KeyEvent.KEYCODE_DPAD_UP;
-    private static final int KEY_DOWN = KeyEvent.KEYCODE_DPAD_DOWN;
-    private static final int KEY_LEFT = KeyEvent.KEYCODE_DPAD_LEFT;
-    private static final int KEY_RIGHT = KeyEvent.KEYCODE_DPAD_RIGHT;
-    private static final int KEY_JUMP = KeyEvent.KEYCODE_S;
-    private static final int KEY_START = KeyEvent.KEYCODE_ENTER;
+    // Virtual pad bits (same layout as TouchPadButtons in sonicmania-mobile).
+    private static final int B_UP = 1 << 0;
+    private static final int B_DOWN = 1 << 1;
+    private static final int B_LEFT = 1 << 2;
+    private static final int B_RIGHT = 1 << 3;
+    private static final int B_JUMP = 1 << 4;
+    private static final int B_ACTION = 1 << 5;
+    private static final int B_START = 1 << 6;
 
-    private static final int[] DIRECTIONS = {KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT};
+    private static final int[] BITS = {B_UP, B_DOWN, B_LEFT, B_RIGHT, B_JUMP, B_ACTION, B_START};
+    // Scancodes read by SonicOrca.Controller for player 1:
+    // arrows, S = Action2 (jump), A = Action1, Enter = start.
+    private static final int[] KEYS = {
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
+            KeyEvent.KEYCODE_S, KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_ENTER
+    };
 
-    private static final int CONTROL_NONE = 0;
-    private static final int CONTROL_DPAD = 1;
-    private static final int CONTROL_JUMP = 2;
-    private static final int CONTROL_PAUSE = 3;
+    private static final int CTRL_NONE = 0;
+    private static final int CTRL_DPAD = 1;
+    private static final int CTRL_JUMP = 2;
+    private static final int CTRL_ACTION = 3;
+    private static final int CTRL_START = 4;
 
-    // Sprite-sheet regions (the sheet is 512x512, white background).
+    // Sprite-sheet regions (512x512 sheet, white background).
     private static final Rect SHEET_DPAD = new Rect(0, 0, 254, 254);
     private static final Rect SHEET_JUMP = new Rect(256, 0, 512, 256);
+    private static final Rect SHEET_ACTION = new Rect(16, 328, 184, 496);
     private static final Rect SHEET_RING = new Rect(256, 256, 512, 512);
     private static final Rect SHEET_PAUSE = new Rect(158, 257, 224, 323);
     private static final Rect SHEET_ARROW = new Rect(91, 256, 158, 323);
+
+    private static final int GOLD = 0xFFFFD200;
+    private static final int WHITE = 0xFFFFFFFF;
 
     private final Paint basePaint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
     private final Paint spritePaint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
     private final Paint arrowPaint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
     private final Paint ringPaint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
-    private final Paint glyphPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint highlightPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint panelPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint uiPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF dst = new RectF();
     private final Rect src = new Rect();
 
     private Bitmap dpadBase;
     private Bitmap jumpBase;
+    private Bitmap actionBase;
     private Bitmap ring;
     private Bitmap pauseIcon;
     private Bitmap arrow;
 
-    private final Map<Integer, Pointer> pointers = new HashMap<>();
-    // keycode -> number of pointers holding it
-    private final Map<Integer, Integer> keyRefCount = new HashMap<>();
+    private final SharedPreferences prefs;
+    private float scale = 1f;
+    private float opacity = 1f;
+    private boolean hudVisible = true;
+    private boolean settingsOpen;
+
+    // pointer id -> {control, current button mask}
+    private final SparseArray<int[]> pointers = new SparseArray<>();
+    private int mask;
 
     private Layout layout = new Layout();
 
-    private static final class Pointer {
-        int control = CONTROL_NONE;
-        final Set<Integer> keys = new HashSet<>();
-    }
-
     private static final class Layout {
-        float dpadCx, dpadCy, dpadR;
+        float u;
+        float dpadCx, dpadCy, dpadR, dpadDead;
         float jumpCx, jumpCy, jumpR;
+        float actionCx, actionCy, actionR;
         final RectF pause = new RectF();
+        float gearCx, gearCy, gearR;
+        final RectF panel = new RectF();
+        final RectF[] cells = new RectF[6];
 
         boolean inDpad(float x, float y) {
-            float dx = x - dpadCx, dy = y - dpadCy;
-            float r = dpadR * 1.45f;
+            float dx = x - dpadCx, dy = y - dpadCy, r = dpadR * 1.35f;
             return dx * dx + dy * dy <= r * r;
         }
 
         boolean inJump(float x, float y) {
-            float dx = x - jumpCx, dy = y - jumpCy;
-            return dx * dx + dy * dy <= jumpR * jumpR;
+            float dx = x - jumpCx, dy = y - jumpCy, r = jumpR * 1.3f;
+            return dx * dx + dy * dy <= r * r;
+        }
+
+        boolean inAction(float x, float y) {
+            float dx = x - actionCx, dy = y - actionCy, r = actionR * 1.45f;
+            return dx * dx + dy * dy <= r * r;
         }
 
         boolean inPause(float x, float y) {
-            float m = pause.width() * 0.35f;
-            return x >= pause.left - m && x <= pause.right + m
-                    && y >= pause.top - m && y <= pause.bottom + m;
+            float pad = pause.height() * 0.5f;
+            return x >= pause.left - pad && x <= pause.right + pad
+                    && y >= pause.top - pad && y <= pause.bottom + pad;
+        }
+
+        boolean inGear(float x, float y) {
+            return Math.hypot(x - gearCx, y - gearCy) <= gearR * 1.5f;
         }
     }
 
@@ -121,14 +153,16 @@ public class TouchOverlayView extends View {
         setFocusable(false);
         setClickable(false);
         setKeepScreenOn(true);
-        basePaint.setAlpha(215);
-        spritePaint.setAlpha(235);
-        ringPaint.setAlpha(255);
-        glyphPaint.setColor(0xFFFFFFFF);
-        glyphPaint.setStyle(Paint.Style.FILL);
-        highlightPaint.setStyle(Paint.Style.STROKE);
-        highlightPaint.setStrokeWidth(3f);
-        highlightPaint.setColor(0xFFFFD200);
+        setHapticFeedbackEnabled(true);
+        prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        scale = prefs.getFloat("scale", 1f);
+        opacity = prefs.getFloat("opacity", 1f);
+        hudVisible = prefs.getBoolean("visible", true);
+
+        textPaint.setTextAlign(Paint.Align.CENTER);
+        textPaint.setTypeface(Typeface.DEFAULT_BOLD);
+        panelPaint.setColor(0xCC101018);
+        arrowPaint.setColorFilter(null);
         loadSpriteSheet(context);
     }
 
@@ -142,9 +176,9 @@ public class TouchOverlayView extends View {
             Log.w(TAG, "Touch sprite sheet unavailable, using fallback", e);
         }
         if (sheet == null) return;
-
         dpadBase = cutKeyed(sheet, SHEET_DPAD);
         jumpBase = cutKeyed(sheet, SHEET_JUMP);
+        actionBase = cutKeyed(sheet, SHEET_ACTION);
         ring = cutKeyed(sheet, SHEET_RING);
         pauseIcon = cutKeyed(sheet, SHEET_PAUSE);
         arrow = cutArrow(sheet, SHEET_ARROW);
@@ -186,29 +220,56 @@ public class TouchOverlayView extends View {
     // --------------------------------------------------------------- layout
 
     private Layout computeLayout() {
-        int w = getWidth(), h = getHeight();
         Layout l = new Layout();
+        float w = getWidth(), h = getHeight();
         if (w <= 0 || h <= 0) return l;
+        float u = Math.min(w, h);
+        l.u = u;
+        float marginX = w * 0.03f, marginY = h * 0.05f;
 
-        float min = Math.min(w, h);
-        // Large D-pad, bottom-left.
-        l.dpadR = min * 0.215f;
-        float marginX = w * 0.035f;
-        float marginY = h * 0.055f;
+        // D-pad: big, bottom-left.
+        l.dpadR = u * 0.185f * scale;
         l.dpadCx = marginX + l.dpadR;
         l.dpadCy = h - marginY - l.dpadR;
+        l.dpadDead = l.dpadR * 0.22f;
 
-        // Jump button, bottom-right, fully on screen.
-        l.jumpR = min * 0.175f;
-        float jumpMarginX = Math.max(w * 0.04f, h * 0.05f);
-        l.jumpCx = w - jumpMarginX - l.jumpR;
+        // Jump: bottom-right, inset from the screen edge.
+        l.jumpR = u * 0.135f * scale;
+        l.jumpCx = w - marginX - l.jumpR;
         l.jumpCy = h - marginY - l.jumpR;
 
-        // Pause / start, top-right.
-        float pauseSize = Math.min(h * 0.13f, w * 0.09f);
-        float pauseMargin = Math.max(h * 0.02f, w * 0.012f);
-        l.pause.set(w - pauseMargin - pauseSize, pauseMargin,
-                w - pauseMargin, pauseMargin + pauseSize);
+        // Secondary action button, above-left of jump.
+        l.actionR = u * 0.095f * scale;
+        l.actionCx = l.jumpCx - l.jumpR - l.actionR - u * 0.035f;
+        l.actionCy = h - marginY - l.actionR;
+        if (l.actionCx - l.actionR < l.dpadCx + l.dpadR)
+            l.actionCx = Math.min(w - marginX - l.actionR, l.dpadCx + l.dpadR + l.actionR);
+        if (l.actionCx + l.actionR > l.jumpCx - l.jumpR)
+            l.actionCy = l.jumpCy - l.jumpR - l.actionR - u * 0.02f;
+
+        // Pause / start: top-right corner.
+        float pauseSize = u * 0.13f * scale;
+        l.pause.set(w - marginX - pauseSize, marginY,
+                w - marginX, marginY + pauseSize);
+
+        // Settings gear just left of the pause icon.
+        l.gearR = pauseSize * 0.26f;
+        l.gearCx = l.pause.left - l.gearR * 1.9f;
+        l.gearCy = l.pause.centerY();
+
+        // Settings panel under the pause button (3 x 2 cells).
+        float pw = Math.min(w * 0.52f, u * 1.15f);
+        float ph = u * 0.30f;
+        float px = w - marginX - pw, py = l.pause.bottom + marginY;
+        l.panel.set(px, py, px + pw, py + ph);
+        float cw = pw / 3f, ch = ph / 2f;
+        for (int row = 0; row < 2; row++) {
+            for (int col = 0; col < 3; col++) {
+                l.cells[row * 3 + col] = new RectF(
+                        px + col * cw, py + row * ch,
+                        px + (col + 1) * cw, py + (row + 1) * ch);
+            }
+        }
         return l;
     }
 
@@ -220,76 +281,89 @@ public class TouchOverlayView extends View {
 
     // ---------------------------------------------------------------- input
 
-    private void pressKey(int key) {
-        int count = keyRefCount.containsKey(key) ? keyRefCount.get(key) : 0;
-        keyRefCount.put(key, count + 1);
-        if (count != 0) return;
-        try {
-            SDLActivity.onNativeKeyDown(key);
-        } catch (Throwable t) {
-            Log.w(TAG, "SDL key down failed for " + key, t);
+    /** Send only the bits that changed to SDL (adapted from TouchPadInputDevice). */
+    private void applyMask() {
+        int newMask = 0;
+        for (int i = 0; i < pointers.size(); i++) newMask |= pointers.valueAt(i)[1];
+        if (newMask == mask) return;
+        int changed = mask ^ newMask;
+        for (int i = 0; i < BITS.length; i++) {
+            int bit = BITS[i];
+            if ((changed & bit) == 0) continue;
+            try {
+                if ((newMask & bit) != 0) SDLActivity.onNativeKeyDown(KEYS[i]);
+                else SDLActivity.onNativeKeyUp(KEYS[i]);
+            } catch (Throwable t) {
+                Log.w(TAG, "SDL key dispatch failed for bit " + bit, t);
+            }
+        }
+        boolean pressed = (newMask & ~mask & (B_JUMP | B_ACTION | B_START)) != 0;
+        mask = newMask;
+        if (pressed) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+        invalidate();
+    }
+
+    /** Eight-way sector wheel with a dead zone (from sonicmania-mobile). */
+    private int dpadMask(float x, float y) {
+        float dx = x - layout.dpadCx, dy = y - layout.dpadCy;
+        if (dx * dx + dy * dy < layout.dpadDead * layout.dpadDead) return 0;
+        double ang = Math.toDegrees(Math.atan2(-dy, dx)); // 0 = right, 90 = up
+        if (ang < 0) ang += 360;
+        int sector = (int) Math.floor(((ang + 22.5) % 360) / 45);
+        switch (sector) {
+            case 0: return B_RIGHT;
+            case 1: return B_RIGHT | B_UP;
+            case 2: return B_UP;
+            case 3: return B_UP | B_LEFT;
+            case 4: return B_LEFT;
+            case 5: return B_LEFT | B_DOWN;
+            case 6: return B_DOWN;
+            default: return B_DOWN | B_RIGHT;
         }
     }
 
-    private void releaseKey(int key) {
-        Integer count = keyRefCount.get(key);
-        if (count == null) return;
-        if (count > 1) {
-            keyRefCount.put(key, count - 1);
-            return;
+    private int[] capture(float x, float y) {
+        if (layout.inPause(x, y)) return new int[]{CTRL_START, B_START};
+        if (layout.inJump(x, y)) return new int[]{CTRL_JUMP, B_JUMP};
+        if (layout.inAction(x, y)) return new int[]{CTRL_ACTION, B_ACTION};
+        if (layout.inDpad(x, y)) return new int[]{CTRL_DPAD, dpadMask(x, y)};
+        return new int[]{CTRL_NONE, 0};
+    }
+
+    private void updatePointer(int[] p, float x, float y) {
+        if (p[0] == CTRL_DPAD) p[1] = dpadMask(x, y);
+    }
+
+    private void toggleSettings(boolean open) {
+        settingsOpen = open;
+        pointers.clear();
+        applyMask();
+        invalidate();
+    }
+
+    private void handleSettingsTap(float x, float y) {
+        int index = -1;
+        for (int i = 0; i < layout.cells.length; i++) {
+            if (layout.cells[i] != null && layout.cells[i].contains(x, y)) { index = i; break; }
         }
-        keyRefCount.remove(key);
-        try {
-            SDLActivity.onNativeKeyUp(key);
-        } catch (Throwable t) {
-            Log.w(TAG, "SDL key up failed for " + key, t);
+        switch (index) {
+            case 0: scale = Math.max(0.7f, Math.round((scale - 0.1f) * 10f) / 10f); break;
+            case 1: scale = Math.min(1.4f, Math.round((scale + 0.1f) * 10f) / 10f); break;
+            case 2: hudVisible = !hudVisible; if (!hudVisible) settingsOpen = false; break;
+            case 3: opacity = Math.max(0.3f, Math.round((opacity - 0.1f) * 10f) / 10f); break;
+            case 4: opacity = Math.min(1.0f, Math.round((opacity + 0.1f) * 10f) / 10f); break;
+            case 5: settingsOpen = false; break;
+            default: return;
         }
-    }
-
-    private void applyKeys(Set<Integer> before, Set<Integer> now) {
-        for (int k : before) if (!now.contains(k)) releaseKey(k);
-        for (int k : now) if (!before.contains(k)) pressKey(k);
-    }
-
-    private Set<Integer> directionKeys(float x, float y) {
-        Set<Integer> keys = new HashSet<>();
-        float r = layout.dpadR;
-        if (r <= 0) return keys;
-        float dx = (x - layout.dpadCx) / r;
-        float dy = (y - layout.dpadCy) / r;
-        float length = (float) Math.sqrt(dx * dx + dy * dy);
-        if (length < 0.20f) return keys; // centre dead zone
-        float nx = dx / length, ny = dy / length;
-        // Normalised component > sin(22.5 deg) gives the eight sectors.
-        if (nx < -0.40f) keys.add(KEY_LEFT);
-        if (nx > 0.40f) keys.add(KEY_RIGHT);
-        if (ny < -0.40f) keys.add(KEY_UP);
-        if (ny > 0.40f) keys.add(KEY_DOWN);
-        return keys;
-    }
-
-    private void updatePointer(Pointer p, float x, float y) {
-        Set<Integer> now = new HashSet<>();
-        if (p.control == CONTROL_DPAD) {
-            now.addAll(directionKeys(x, y));
-        } else if (p.control == CONTROL_JUMP) {
-            now.add(KEY_JUMP);
-        } else if (p.control == CONTROL_PAUSE) {
-            now.add(KEY_START);
-        }
-        applyKeys(p.keys, now);
-        p.keys.clear();
-        p.keys.addAll(now);
-    }
-
-    private void releasePointer(int pointerId) {
-        Pointer p = pointers.remove(pointerId);
-        if (p != null) applyKeys(p.keys, new HashSet<Integer>());
+        prefs.edit().putFloat("scale", scale).putFloat("opacity", opacity)
+                .putBoolean("visible", hudVisible).apply();
+        layout = computeLayout();
+        invalidate();
     }
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
-        if (layout.dpadR <= 0) layout = computeLayout();
+        if (layout.u <= 0) layout = computeLayout();
         int action = event.getActionMasked();
         switch (action) {
             case MotionEvent.ACTION_DOWN:
@@ -297,44 +371,68 @@ public class TouchOverlayView extends View {
                 int index = event.getActionIndex();
                 int id = event.getPointerId(index);
                 float x = event.getX(index), y = event.getY(index);
-                Pointer p = new Pointer();
-                if (layout.inPause(x, y)) p.control = CONTROL_PAUSE;
-                else if (layout.inJump(x, y)) p.control = CONTROL_JUMP;
-                else if (layout.inDpad(x, y)) p.control = CONTROL_DPAD;
-                pointers.put(id, p);
-                updatePointer(p, x, y);
+                if (layout.inGear(x, y)) {
+                    toggleSettings(!settingsOpen);
+                    pointers.put(id, new int[]{CTRL_NONE, 0});
+                    break;
+                }
+                if (settingsOpen) {
+                    if (layout.panel.contains(x, y)) handleSettingsTap(x, y);
+                    else if (!layout.inPause(x, y)) settingsOpen = false;
+                    pointers.put(id, new int[]{CTRL_NONE, 0});
+                    invalidate();
+                    break;
+                }
+                if (!hudVisible) {
+                    pointers.put(id, new int[]{CTRL_NONE, 0});
+                    break;
+                }
+                pointers.put(id, capture(x, y));
+                if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
                 break;
             }
             case MotionEvent.ACTION_MOVE: {
                 for (int i = 0; i < event.getPointerCount(); i++) {
-                    Pointer p = pointers.get(event.getPointerId(i));
+                    int[] p = pointers.get(event.getPointerId(i));
                     if (p != null) updatePointer(p, event.getX(i), event.getY(i));
                 }
                 break;
             }
             case MotionEvent.ACTION_UP:
-            case MotionEvent.ACTION_POINTER_UP: {
-                releasePointer(event.getPointerId(event.getActionIndex()));
+            case MotionEvent.ACTION_POINTER_UP:
+                pointers.remove(event.getPointerId(event.getActionIndex()));
                 break;
-            }
-            case MotionEvent.ACTION_CANCEL: {
-                for (Integer id : new HashSet<>(pointers.keySet())) releasePointer(id);
+            case MotionEvent.ACTION_CANCEL:
+                pointers.clear();
                 break;
-            }
             default:
                 break;
         }
-        invalidate();
+        applyMask();
         return true;
     }
 
     @Override
+    protected void onWindowVisibilityChanged(int visibility) {
+        super.onWindowVisibilityChanged(visibility);
+        if (visibility != VISIBLE) {
+            pointers.clear();
+            applyMask();
+        }
+    }
+
+    @Override
     protected void onDetachedFromWindow() {
-        for (Integer id : new HashSet<>(pointers.keySet())) releasePointer(id);
+        pointers.clear();
+        applyMask();
         super.onDetachedFromWindow();
     }
 
     // ---------------------------------------------------------------- draw
+
+    private int alpha(float value) {
+        return Math.max(0, Math.min(255, (int) (value * opacity)));
+    }
 
     private void drawSprite(Canvas canvas, Bitmap bmp, RectF destination, Paint paint) {
         if (bmp == null) return;
@@ -342,75 +440,138 @@ public class TouchOverlayView extends View {
         canvas.drawBitmap(bmp, src, destination, paint);
     }
 
-    private void drawArrow(Canvas canvas, float cx, float cy, float angle, float size, int color) {
+    private void drawArrow(Canvas canvas, float cx, float cy, float angle, float size, int color, int a) {
         if (arrow == null) return;
         canvas.save();
         canvas.translate(cx, cy);
         canvas.rotate(angle);
         arrowPaint.setColorFilter(new PorterDuffColorFilter(color, PorterDuff.Mode.SRC_IN));
+        arrowPaint.setAlpha(a);
         dst.set(-size / 2f, -size / 2f, size / 2f, size / 2f);
         drawSprite(canvas, arrow, dst, arrowPaint);
         canvas.restore();
     }
 
+    private void drawCircleBase(Canvas canvas, Bitmap bmp, float cx, float cy, float r) {
+        dst.set(cx - r, cy - r, cx + r, cy + r);
+        basePaint.setAlpha(alpha(215));
+        drawSprite(canvas, bmp, dst, basePaint);
+        if (bmp == null) {
+            basePaint.setStyle(Paint.Style.FILL);
+            basePaint.setColor(0x66808080);
+            canvas.drawCircle(cx, cy, r, basePaint);
+        }
+    }
+
+    private void drawGear(Canvas canvas) {
+        int a = alpha(settingsOpen ? 235 : 150);
+        uiPaint.setStyle(Paint.Style.FILL);
+        uiPaint.setColor(settingsOpen ? GOLD : WHITE);
+        uiPaint.setAlpha(a);
+        float g = layout.gearR;
+        for (int i = 0; i < 3; i++) {
+            float y = layout.gearCy + (i - 1) * g * 0.75f;
+            canvas.drawRoundRect(layout.gearCx - g, y - g * 0.12f,
+                    layout.gearCx + g, y + g * 0.12f, g * 0.12f, g * 0.12f, uiPaint);
+            float knob = layout.gearCx + (i == 0 ? -g * 0.45f : i == 1 ? g * 0.45f : 0f);
+            canvas.drawCircle(knob, y, g * 0.28f, uiPaint);
+        }
+    }
+
+    private void drawSettingsPanel(Canvas canvas) {
+        panelPaint.setAlpha(alpha(205));
+        canvas.drawRoundRect(layout.panel, layout.u * 0.02f, layout.u * 0.02f, panelPaint);
+        String[] labels = {
+                "SIZE -", "SIZE +", hudVisible ? "HIDE" : "SHOW",
+                "ALPHA -", "ALPHA +", "CLOSE"
+        };
+        textPaint.setTextSize(layout.u * 0.036f);
+        for (int i = 0; i < layout.cells.length; i++) {
+            RectF cell = layout.cells[i];
+            uiPaint.setStyle(Paint.Style.STROKE);
+            uiPaint.setStrokeWidth(Math.max(1.5f, layout.u * 0.002f));
+            uiPaint.setColor(WHITE);
+            uiPaint.setAlpha(alpha(70));
+            canvas.drawRoundRect(new RectF(cell.left + 4, cell.top + 4, cell.right - 4, cell.bottom - 4),
+                    layout.u * 0.012f, layout.u * 0.012f, uiPaint);
+            textPaint.setColor(WHITE);
+            textPaint.setAlpha(alpha(230));
+            canvas.drawText(labels[i], cell.centerX(),
+                    cell.centerY() - (textPaint.ascent() + textPaint.descent()) / 2f, textPaint);
+        }
+        textPaint.setTextSize(layout.u * 0.026f);
+        textPaint.setAlpha(alpha(180));
+        textPaint.setColor(WHITE);
+        canvas.drawText(String.format("size %.1fx   alpha %d%%", scale, Math.round(opacity * 100)),
+                layout.panel.centerX(), layout.panel.top - layout.u * 0.012f, textPaint);
+    }
+
     @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
-        if (layout.dpadR <= 0) layout = computeLayout();
-        int w = getWidth(), h = getHeight();
-        if (w == 0 || h == 0) return;
+        if (layout.u <= 0) layout = computeLayout();
+        if (getWidth() == 0 || getHeight() == 0) return;
+
+        drawGear(canvas);
+        if (settingsOpen) drawSettingsPanel(canvas);
+
+        if (!hudVisible) return;
 
         // --- D-pad ---------------------------------------------------------
         float r = layout.dpadR;
+        drawCircleBase(canvas, dpadBase, layout.dpadCx, layout.dpadCy, r);
         dst.set(layout.dpadCx - r, layout.dpadCy - r, layout.dpadCx + r, layout.dpadCy + r);
-        drawSprite(canvas, dpadBase, dst, basePaint);
-        if (dpadBase == null) {
-            basePaint.setStyle(Paint.Style.FILL);
-            canvas.drawCircle(layout.dpadCx, layout.dpadCy, r, basePaint);
-        }
-
-        boolean anyDirection = false;
-        for (int k : DIRECTIONS) anyDirection |= keyRefCount.containsKey(k);
         if (ring != null) {
-            ringPaint.setAlpha(anyDirection ? 255 : 46);
+            boolean any = (mask & (B_UP | B_DOWN | B_LEFT | B_RIGHT)) != 0;
+            ringPaint.setAlpha(alpha(any ? 255 : 46));
             drawSprite(canvas, ring, dst, ringPaint);
         }
-
-        float arrowOffset = r * 0.55f;
-        float arrowSize = r * 0.62f;
-        drawArrow(canvas, layout.dpadCx - arrowOffset, layout.dpadCy, 0,
-                arrowSize, keyRefCount.containsKey(KEY_LEFT) ? 0xFFFFD200 : 0xCCFFFFFF);
-        drawArrow(canvas, layout.dpadCx, layout.dpadCy - arrowOffset, 90,
-                arrowSize, keyRefCount.containsKey(KEY_UP) ? 0xFFFFD200 : 0xCCFFFFFF);
-        drawArrow(canvas, layout.dpadCx + arrowOffset, layout.dpadCy, 180,
-                arrowSize, keyRefCount.containsKey(KEY_RIGHT) ? 0xFFFFD200 : 0xCCFFFFFF);
-        drawArrow(canvas, layout.dpadCx, layout.dpadCy + arrowOffset, 270,
-                arrowSize, keyRefCount.containsKey(KEY_DOWN) ? 0xFFFFD200 : 0xCCFFFFFF);
+        float offset = r * 0.55f, arrowSize = r * 0.62f;
+        drawArrow(canvas, layout.dpadCx - offset, layout.dpadCy, 0, arrowSize,
+                (mask & B_LEFT) != 0 ? GOLD : WHITE, alpha((mask & B_LEFT) != 0 ? 255 : 200));
+        drawArrow(canvas, layout.dpadCx, layout.dpadCy - offset, 90, arrowSize,
+                (mask & B_UP) != 0 ? GOLD : WHITE, alpha((mask & B_UP) != 0 ? 255 : 200));
+        drawArrow(canvas, layout.dpadCx + offset, layout.dpadCy, 180, arrowSize,
+                (mask & B_RIGHT) != 0 ? GOLD : WHITE, alpha((mask & B_RIGHT) != 0 ? 255 : 200));
+        drawArrow(canvas, layout.dpadCx, layout.dpadCy + offset, 270, arrowSize,
+                (mask & B_DOWN) != 0 ? GOLD : WHITE, alpha((mask & B_DOWN) != 0 ? 255 : 200));
 
         // --- jump ----------------------------------------------------------
-        float jr = layout.jumpR;
-        dst.set(layout.jumpCx - jr, layout.jumpCy - jr, layout.jumpCx + jr, layout.jumpCy + jr);
-        drawSprite(canvas, jumpBase, dst, basePaint);
-        if (jumpBase == null) {
-            basePaint.setStyle(Paint.Style.FILL);
-            canvas.drawCircle(layout.jumpCx, layout.jumpCy, jr, basePaint);
-        }
-        boolean jumpHeld = keyRefCount.containsKey(KEY_JUMP);
-        drawArrow(canvas, layout.jumpCx, layout.jumpCy, 90,
-                jr * 0.95f, jumpHeld ? 0xFFFFD200 : 0xFFFFFFFF);
-        if (jumpHeld) {
-            highlightPaint.setColor(0xFFFFD200);
-            canvas.drawCircle(layout.jumpCx, layout.jumpCy, jr * 0.92f, highlightPaint);
-        }
+        drawCircleBase(canvas, jumpBase, layout.jumpCx, layout.jumpCy, layout.jumpR);
+        boolean jumpHeld = (mask & B_JUMP) != 0;
+        drawArrow(canvas, layout.jumpCx, layout.jumpCy, 90, layout.jumpR * 0.95f,
+                jumpHeld ? GOLD : WHITE, alpha(jumpHeld ? 255 : 235));
+        if (jumpHeld) drawHeldRing(canvas, layout.jumpCx, layout.jumpCy, layout.jumpR * 0.9f);
+
+        // --- secondary action ----------------------------------------------
+        drawCircleBase(canvas, actionBase, layout.actionCx, layout.actionCy, layout.actionR);
+        boolean actionHeld = (mask & B_ACTION) != 0;
+        textPaint.setColor(actionHeld ? GOLD : WHITE);
+        textPaint.setAlpha(alpha(actionHeld ? 255 : 220));
+        textPaint.setTextSize(layout.actionR * 1.1f);
+        canvas.drawText("B", layout.actionCx,
+                layout.actionCy - (textPaint.ascent() + textPaint.descent()) / 2f, textPaint);
+        if (actionHeld) drawHeldRing(canvas, layout.actionCx, layout.actionCy, layout.actionR * 0.9f);
 
         // --- pause / start -------------------------------------------------
-        boolean pauseHeld = keyRefCount.containsKey(KEY_START);
+        spritePaint.setAlpha(alpha(235));
         drawSprite(canvas, pauseIcon, layout.pause, spritePaint);
-        if (pauseHeld) {
-            highlightPaint.setColor(0xFFFFFFFF);
+        if ((mask & B_START) != 0) {
+            uiPaint.setStyle(Paint.Style.STROKE);
+            uiPaint.setStrokeWidth(Math.max(2f, layout.u * 0.004f));
+            uiPaint.setColor(WHITE);
+            uiPaint.setAlpha(alpha(255));
             RectF p = new RectF(layout.pause);
             p.inset(-4f, -4f);
-            canvas.drawRoundRect(p, 12f, 12f, highlightPaint);
+            canvas.drawRoundRect(p, layout.u * 0.02f, layout.u * 0.02f, uiPaint);
         }
+    }
+
+    private void drawHeldRing(Canvas canvas, float cx, float cy, float r) {
+        uiPaint.setStyle(Paint.Style.STROKE);
+        uiPaint.setStrokeWidth(Math.max(2f, layout.u * 0.004f));
+        uiPaint.setColor(GOLD);
+        uiPaint.setAlpha(alpha(255));
+        canvas.drawCircle(cx, cy, r, uiPaint);
     }
 }
