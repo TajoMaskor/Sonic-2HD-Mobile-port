@@ -31,6 +31,9 @@ local.properties
 # build fails with "App not installed" (signature mismatch).
 !android/debug.keystore
 
+# Original game assets staged for APK packaging (imported, never committed)
+android/assets/game/
+
 # --- Local caches and temporary files ------------------------------------
 *.log
 *.tmp

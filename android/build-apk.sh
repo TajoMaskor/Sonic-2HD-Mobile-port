@@ -253,6 +253,15 @@ for dll in "$APP_BIN"/*.dll; do
 done
 echo "managed assets: $(ls "$WORK/assets/managed" | wc -l) dlls"
 
+# Optional original game files staged by android/import-game-files.sh.
+# They are copied to the app files folder by MainActivity on first launch.
+rm -rf "$WORK/assets/game"
+if [ -d "$ROOT/android/assets/game" ]; then
+  mkdir -p "$WORK/assets/game"
+  cp -R "$ROOT/android/assets/game/." "$WORK/assets/game/"
+  echo "staged game assets: $(find "$WORK/assets/game" -type f | wc -l) file(s)"
+fi
+
 echo "=== [6/8] Java: SDLActivity + MainActivity + touch overlay -> dex ==="
 ANDROID_JAR="${ANDROID_JAR:-}"
 if [ -z "$ANDROID_JAR" ]; then

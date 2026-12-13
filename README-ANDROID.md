@@ -23,7 +23,8 @@ SonicOrca.Drawing/     renderers (OpenTK)
 SonicOrca.Resources/   .dat (SORF) resource files
 SonicOrca.SDL2/        SDL2 platform: window (OpenGL ES), audio, input/touch
 android/               Android app: Java activity, touch overlay, libmain.c,
-                       manifest, SDL2 build shims, tools, build-apk.sh
+                       manifest, SDL2 build shims, tools, build-apk.sh,
+                       import-game-files.sh (original PC assets)
 .android-build/        build cache (downloads, SDL2 build, work dir) — git-ignored
 dist/                  built APK (git-ignored)
 ```
@@ -124,21 +125,56 @@ used inside an APK (`libGLESv2.so`, `libSDL2.so`, …).
 ## Game resource files (required, not included)
 
 The original game's assets are **not** in this repository and **not** in the
-APK. Copy a folder from the original S2HD release into the app's external
-files directory on the device:
+APK: the SonicOrca/S2HD source repositories contain code only (no
+`data/*.dat`, no `shaders/*.shader`, no sprites/levels/HUD). The files ship
+with the PC release of Sonic 2 HD.
+
+They are deployed to:
 
 ```
-/sdcard/Android/data/com.sonicorca.s2hd/files/S2HD/
+/storage/emulated/0/Android/data/com.sonicorca.s2hd/files/S2HD/
 ├── data/       ← *.dat resource files (SORF archives) from the original release
 ├── mods/       ← optional mod *.dat files
 └── shaders/    ← *.shader files from the original release
 ```
 
-Equivalently: `Android/data/com.sonicorca.s2hd/files/S2HD` in device storage.
-On first launch `MainActivity` creates this skeleton (with a README.txt) if
-it is missing. The same location is searched via the `S2HD_DATA_DIR`
-environment variable when set, plus the internal `files/S2HD` folder.
-Without `data/*.dat` the game starts but cannot load levels/title assets.
+On first launch `MainActivity` creates this skeleton (with a README.txt) if it
+is missing. The same location is used via the `S2HD_DATA_DIR` environment
+variable set by the native host, plus the internal `files/S2HD` folder.
+
+### Automated import instead of manual copying
+
+`android/import-game-files.sh` finds a PC release folder or archive, validates
+every `.dat` by its `SORF` magic, copies `data/*.dat`, `mods/*.dat` and
+`shaders/**`, and can pack loose asset trees with the engine's own
+`ResourceFile` writer:
+
+```bash
+# direct deployment into the app files folder (when the shell can write it)
+android/import-game-files.sh --from /path/to/Sonic2HD
+
+# or stage into the APK: files are packaged in assets/game and copied to the
+# app files folder automatically on first launch (never overwriting user files)
+android/import-game-files.sh --from /path/to/Sonic2HD.zip --stage
+bash android/build-apk.sh
+
+# report only
+android/import-game-files.sh --from /path/to/Sonic2HD --list
+
+# pack loose <name>/sonicorca asset directories into <name>.dat
+android/import-game-files.sh --from /path/to/assets --pack-loose
+```
+
+Without `--from` the script searches `S2HD_PC_DIR`, `~/storage/downloads`,
+shared Downloads, `~/tmp` and the repository. Shaders are also taken from a
+local SonicOrca checkout (`S2HD_SONICORCA_SRC`) when present.
+
+`IntelOrca/SonicOrca` no longer exists on GitHub; the maintained source is
+`SonicOrcaModding/SonicOrca` (vendored here as `SonicOrca/`). It contains no
+game assets, so a PC release is required for `data/*.dat` and `shaders/`.
+
+Without `data/*.dat` or `shaders/*.shader` the app shows a dialog listing the
+folders it searched instead of failing later.
 
 ## Controls
 

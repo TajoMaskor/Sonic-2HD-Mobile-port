@@ -78,6 +78,11 @@ public class MainActivity extends SDLActivity {
         } catch (Exception e) {
             Log.e(TAG, "Failed to prepare game files skeleton", e);
         }
+        try {
+            prepareBundledGameFiles();
+        } catch (Exception e) {
+            Log.e(TAG, "Failed to copy bundled game files", e);
+        }
         attachTouchOverlay();
     }
 
@@ -195,10 +200,59 @@ public class MainActivity extends SDLActivity {
                     + "  data/     - *.dat resource files (SORF archives)\n"
                     + "  mods/     - optional mod *.dat files\n"
                     + "  shaders/  - *.shader files from the original release\n\n"
+                    + "Files bundled into the APK (android/import-game-files.sh) are\n"
+                    + "copied here automatically on first launch; existing files are\n"
+                    + "never overwritten.\n\n"
                     + "Then restart the game.\n";
             writeBytes(readme, text.getBytes(StandardCharsets.UTF_8));
         }
         Log.i(TAG, "Game files root: " + root.getAbsolutePath());
+    }
+
+    /**
+     * Copy original game files staged into the APK (assets/game/{data,shaders,
+     * mods}) by android/import-game-files.sh into the app files folder.
+     * Existing user files are never overwritten.
+     */
+    private void prepareBundledGameFiles() throws IOException {
+        File ext = getExternalFilesDir(null);
+        File root = ext != null ? new File(ext, "S2HD")
+                : new File(getFilesDir(), "S2HD");
+        AssetManager assets = getAssets();
+        int copied = 0;
+        copied += copyAssetTree(assets, "game/data", new File(root, "data"));
+        copied += copyAssetTree(assets, "game/shaders", new File(root, "shaders"));
+        copied += copyAssetTree(assets, "game/mods", new File(root, "mods"));
+        if (copied > 0) {
+            Log.i(TAG, "Copied " + copied + " bundled game file(s) to " + root.getAbsolutePath());
+        }
+    }
+
+    private static int copyAssetTree(AssetManager assets, String assetPath, File dest) throws IOException {
+        String[] children = assets.list(assetPath);
+        if (children == null || children.length == 0) return 0;
+        if (!dest.exists() && !dest.mkdirs()) return 0;
+        int copied = 0;
+        for (String child : children) {
+            String childAsset = assetPath + "/" + child;
+            File childDest = new File(dest, child);
+            String[] grand = assets.list(childAsset);
+            if (grand != null && grand.length > 0) {
+                copied += copyAssetTree(assets, childAsset, childDest);
+            } else {
+                if (childDest.exists()) continue;
+                try (InputStream in = assets.open(childAsset);
+                     OutputStream os = new FileOutputStream(childDest)) {
+                    byte[] buf = new byte[65536];
+                    int n;
+                    while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
+                    copied++;
+                } catch (IOException e) {
+                    // Empty directory entry in assets, nothing to copy.
+                }
+            }
+        }
+        return copied;
     }
 
     // java.nio.file is API 26+, the app supports API 24 (Android 7.0).
