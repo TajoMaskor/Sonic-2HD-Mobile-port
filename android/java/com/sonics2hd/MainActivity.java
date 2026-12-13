@@ -1,0 +1,143 @@
+package com.sonicorca.s2hd;
+
+import android.content.res.AssetManager;
+import android.os.Bundle;
+import android.util.Log;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.RelativeLayout;
+
+import org.libsdl.app.SDLActivity;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+
+/**
+ * Sonic 2 HD Android entry point.
+ *
+ * Extends SDLActivity (fullscreen landscape GL surface, SDL audio/input).
+ * Before the SDL thread starts it:
+ *  1. copies the managed assemblies bundled in assets/managed/ into the
+ *     internal files directory (<files>/managed), where the native Mono host
+ *     (libmain.so) loads S2HD.dll from, and
+ *  2. creates the game-files skeleton in the external files directory
+ *     (<external>/S2HD/{data,mods,shaders}) where the user places a copy of
+ *     the original S2HD release (data/*.dat resource files + shaders/*.shader).
+ *
+ * A translucent touch-control overlay (D-pad + A/B/C + Start) is added on top
+ * of the SDL surface.
+ */
+public class MainActivity extends SDLActivity {
+
+    private static final String TAG = "S2HD";
+    private static final String MANAGED_VERSION = "net10-android-arm64-v1";
+
+    @Override
+    protected String[] getLibraries() {
+        return new String[]{"SDL2", "main"};
+    }
+
+    @Override
+    protected String getMainFunction() {
+        return "SDL_main";
+    }
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        try {
+            prepareManagedAssemblies();
+        } catch (Exception e) {
+            Log.e(TAG, "Failed to prepare managed assemblies", e);
+        }
+        try {
+            prepareGameFilesSkeleton();
+        } catch (Exception e) {
+            Log.e(TAG, "Failed to prepare game files skeleton", e);
+        }
+        attachTouchOverlay();
+    }
+
+    private void attachTouchOverlay() {
+        try {
+            if (mLayout != null) {
+                TouchOverlayView overlay = new TouchOverlayView(this);
+                RelativeLayout.LayoutParams params = new RelativeLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+                overlay.setLayoutParams(params);
+                mLayout.addView(overlay);
+                overlay.bringToFront();
+            }
+        } catch (Exception e) {
+            Log.e(TAG, "Failed to attach touch overlay", e);
+        }
+    }
+
+    /** Copy assets/managed/*.dll into filesDir/managed (idempotent, versioned). */
+    private void prepareManagedAssemblies() throws IOException {
+        File managedDir = new File(getFilesDir(), "managed");
+        File marker = new File(managedDir, ".version");
+        boolean upToDate = false;
+        try {
+            if (marker.isFile()) {
+                String v = new String(Files.readAllBytes(marker.toPath()), StandardCharsets.UTF_8);
+                upToDate = MANAGED_VERSION.equals(v.trim());
+            }
+        } catch (Exception ignored) {
+        }
+        if (upToDate) return;
+
+        if (!managedDir.exists()) managedDir.mkdirs();
+        AssetManager assets = getAssets();
+        String[] files = assets.list("managed");
+        if (files == null) {
+            Log.e(TAG, "No managed assets found in APK");
+            return;
+        }
+        int copied = 0;
+        for (String name : files) {
+            if (!name.endsWith(".dll")) continue;
+            File out = new File(managedDir, name);
+            try (InputStream in = assets.open("managed/" + name);
+                 OutputStream os = new FileOutputStream(out)) {
+                byte[] buf = new byte[65536];
+                int n;
+                while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
+                copied++;
+            }
+        }
+        Files.write(marker.toPath(), MANAGED_VERSION.getBytes(StandardCharsets.UTF_8));
+        Log.i(TAG, "Copied " + copied + " managed assemblies to " + managedDir.getAbsolutePath());
+    }
+
+    /**
+     * Create <externalFiles>/S2HD/{data,mods,shaders} plus a README on first
+     * run. Existing user files are never touched.
+     */
+    private void prepareGameFilesSkeleton() throws IOException {
+        File ext = getExternalFilesDir(null);
+        File root = ext != null ? new File(ext, "S2HD")
+                : new File("/sdcard/Android/data/com.sonicorca.s2hd/files/S2HD");
+        String[] subdirs = {"data", "mods", "shaders"};
+        for (String sub : subdirs) {
+            File d = new File(root, sub);
+            if (!d.exists()) d.mkdirs();
+        }
+        File readme = new File(root, "README.txt");
+        if (!readme.exists()) {
+            String text = "Sonic 2 HD (Android)\n\n"
+                    + "Place a copy of the original Sonic 2 HD release files here:\n"
+                    + "  data/     - *.dat resource files (SORF archives)\n"
+                    + "  mods/     - optional mod *.dat files\n"
+                    + "  shaders/  - *.shader files from the original release\n\n"
+                    + "Then restart the game.\n";
+            Files.write(readme.toPath(), text.getBytes(StandardCharsets.UTF_8));
+        }
+        Log.i(TAG, "Game files root: " + root.getAbsolutePath());
+    }
+}

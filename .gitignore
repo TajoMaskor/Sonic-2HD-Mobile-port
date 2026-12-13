@@ -1,0 +1,18 @@
+# .NET build output
+[Bb]in/
+[Oo]bj/
+*.user
+.vs/
+
+# Android build cache and products (APK is distributed separately)
+.android-build/
+dist/
+*.apk
+*.apks
+local.properties
+.externalNativeBuild/
+.cxx/
+
+# Miscellaneous
+*.log
+.DS_Store
