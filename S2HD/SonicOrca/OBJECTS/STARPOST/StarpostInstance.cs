@@ -13,6 +13,7 @@ using SonicOrca.Geometry;
 using SonicOrca.Graphics;
 using SonicOrca.Resources;
 using System;
+using S2HD;
 
 namespace SONICORCA.OBJECTS.STARPOST
 {
@@ -97,6 +98,7 @@ namespace SONICORCA.OBJECTS.STARPOST
         activeObject.Player.ActivateStarpost(this._index, this.Position + new Vector2i(0, 64 /*0x40*/));
         this._activated = true;
         this._starSpinning = true;
+        SaveManager.SaveLevel(this.Level);
         this.Level.SoundManager.PlaySound((IActiveObject) this, this.Type.GetAbsolutePath("SONICORCA/SOUND/STARPOST"));
       }
 

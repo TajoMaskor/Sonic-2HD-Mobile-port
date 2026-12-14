@@ -41,6 +41,8 @@ namespace SonicOrca.Core
 
       public int Score { get; set; }
 
+      public int Rings { get; set; }
+
       public bool Debugging { get; set; }
 
       public double NightMode { get; set; }

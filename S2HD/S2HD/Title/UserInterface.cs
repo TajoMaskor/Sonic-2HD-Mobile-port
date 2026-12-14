@@ -310,8 +310,16 @@ namespace S2HD.Title
         // Token: 0x060003F5 RID: 1013 RVA: 0x0001BF64 File Offset: 0x0001A164
         private void InitialiseMenuItemWidgets()
         {
+            SaveData continueData = SaveManager.Load();
+            this._continueInfoText = continueData != null ? SaveManager.Describe(continueData) : null;
             this._menuItems = new UserInterface.MenuItem[]
             {
+                new UserInterface.MenuItem
+                {
+                    Text = "CONTINUE",
+                    Action = new Action(this.OnSelectContinue),
+                    Disabled = continueData == null
+                },
                 new UserInterface.MenuItem
                 {
                     Text = "NEW GAME",
@@ -396,7 +404,24 @@ namespace S2HD.Title
         // Token: 0x060003FA RID: 1018 RVA: 0x0001C228 File Offset: 0x0001A428
         private void OnSelectNewGame()
         {
+            SaveManager.Delete();
+            this._continueInfoText = null;
             this._characterSelectActive = true;
+        }
+
+        // Token: 0x060003FB RID: 1019 RVA: 0x0001C234 File Offset: 0x0001A434
+        private void OnSelectContinue()
+        {
+            SaveData continueData = SaveManager.Load();
+            if (continueData == null)
+            {
+                this._gameContext.Audio.PlaySound(this._sampleNavigateBack);
+                return;
+            }
+            this._busy = true;
+            this._effectEventManager.BeginEvent(this.EffectFadeOut());
+            this._titleGameState.LevelPrepareSettings = SaveManager.CreatePrepareSettings(continueData);
+            this._titleGameState.Result = TitleGameState.ResultType.NewGame;
         }
 
         // Token: 0x060003FB RID: 1019 RVA: 0x0001C234 File Offset: 0x0001A434
@@ -566,7 +591,7 @@ namespace S2HD.Title
         // Token: 0x06000403 RID: 1027 RVA: 0x0001C406 File Offset: 0x0001A606
         private IEnumerable<UpdateResult> EffectFadeOut()
         {
-            UserInterface.MenuItemWidget widget = this._menuItemWidgets.First((UserInterface.MenuItemWidget x) => x.MenuItemIndex == this._selectionIndex);
+            UserInterface.MenuItemWidget widget = this._menuItemWidgets.First((UserInterface.MenuItemWidget x) => x.OriginOffset == 0);
             this._titleGameState.Background.WipeOut();
             int num;
             for (int t = 0; t <= 30; t = num + 1)
@@ -661,13 +686,23 @@ namespace S2HD.Title
         private void DrawMenuItems(Renderer renderer)
         {
             I2dRenderer i2dRenderer = renderer.Get2dRenderer();
-            renderer.GetFontRenderer();
+            IFontRenderer fontRenderer = renderer.GetFontRenderer();
             int y = 900;
             foreach (UserInterface.MenuItemWidget menuItemWidget in this._menuItemWidgets)
             {
                 UserInterface.MenuItem menuItem = this._menuItems[menuItemWidget.MenuItemIndex];
                 bool selected = menuItemWidget.MenuItemIndex == this._selectionIndex;
-                this.DrawMenuItem(renderer, menuItem.Text, new Vector2i((int)menuItemWidget.X, y), (double)menuItemWidget.Opacity, menuItemWidget.Scale, selected);
+                double opacity = menuItem.Disabled ? menuItemWidget.Opacity * 0.35 : menuItemWidget.Opacity;
+                this.DrawMenuItem(renderer, menuItem.Text, new Vector2i((int)menuItemWidget.X, y), opacity, menuItemWidget.Scale, selected);
+            }
+            if (this._continueInfoText != null && this._menuItems[this._selectionIndex].Text == "CONTINUE")
+            {
+                using (i2dRenderer.BeginMatixState())
+                {
+                    i2dRenderer.ModelMatrix = i2dRenderer.ModelMatrix.Scale(0.5, 0.5, 1.0);
+                    i2dRenderer.ModelMatrix = i2dRenderer.ModelMatrix.Translate(1920.0, 1980.0, 0.0);
+                    fontRenderer.RenderStringWithShadow(this._continueInfoText, default(Rectangle), FontAlignment.Centre, this._fontImpactRegular, new Colour(this._textOpacity, 1.0, 1.0, 1.0), new int?(0));
+                }
             }
             i2dRenderer.Colour = new Colour(this._textOpacity, 1.0, 1.0, 1.0);
             i2dRenderer.AdditiveColour = new Colour(this._textWhiteAdditive);
@@ -866,6 +901,8 @@ namespace S2HD.Title
         // Token: 0x040004D4 RID: 1236
         private UserInterface.MenuItem[] _menuItems;
 
+        private string _continueInfoText;
+
         // Token: 0x040004D5 RID: 1237
         private UserInterface.MenuItemWidget[] _menuItemWidgets;
 
@@ -981,6 +1018,8 @@ namespace S2HD.Title
             // (get) Token: 0x060006DF RID: 1759 RVA: 0x00028954 File Offset: 0x00026B54
             // (set) Token: 0x060006E0 RID: 1760 RVA: 0x0002895C File Offset: 0x00026B5C
             public Action Action { get; set; }
+
+            public bool Disabled { get; set; }
 
             // Token: 0x060006E1 RID: 1761 RVA: 0x00016B22 File Offset: 0x00014D22
             public MenuItem()

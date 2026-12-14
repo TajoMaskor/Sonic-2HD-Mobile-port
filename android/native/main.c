@@ -205,6 +205,9 @@ int SDL_main(int argc, char **argv) {
          filesDir ? filesDir : "(null)", libDir ? libDir : "(null)",
          internalPath ? internalPath : "(null)", externalPath ? externalPath : "(null)");
 
+    /* Context.getFilesDir(): internal storage used by the managed save manager. */
+    if (filesDir) setenv("S2HD_FILES_DIR", filesDir, 1);
+
     char managedDir[1024];
     if (filesDir) snprintf(managedDir, sizeof(managedDir), "%s/managed", filesDir);
     else snprintf(managedDir, sizeof(managedDir), "%s/managed", internalPath ? internalPath : "/data/data/com.sonicorca.s2hd/files");

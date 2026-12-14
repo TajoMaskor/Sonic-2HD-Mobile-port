@@ -97,6 +97,7 @@ namespace S2HD
                         this._levelGameState.HandleInput();
                     }
                     this._optionsMenu.Update();
+                    this.TrackAutosave(level);
                     yield return updateResult;
                 }
                 flag = this._levelGameState.Completed;
@@ -164,9 +165,46 @@ namespace S2HD
         // Token: 0x060003D0 RID: 976 RVA: 0x0001A866 File Offset: 0x00018A66
         public void Dispose()
         {
+            SaveManager.ActiveLevel = null;
             if (this._levelGameState != null)
             {
                 this._levelGameState.Dispose();
+            }
+        }
+
+        /// <summary>
+        /// Autosave whenever a new level/act starts and when the pause menu is
+        /// opened. Star Post checkpoints save themselves in StarpostInstance,
+        /// and app backgrounding is handled by SaveManager's SDL2 hook.
+        /// </summary>
+        private void TrackAutosave(Level level)
+        {
+            if (level == null || level.Player == null || level.PrepareSettings == null)
+                return;
+
+            SaveManager.ActiveLevel = level;
+            if (level.State != LevelState.Playing)
+                return;
+
+            if (level.StateFlags.HasFlag(LevelStateFlags.Paused))
+            {
+                if (!this._pauseAutosaved)
+                {
+                    SaveManager.SaveLevel(level);
+                    this._pauseAutosaved = true;
+                }
+                return;
+            }
+            this._pauseAutosaved = false;
+
+            int act = level.CurrentAct > 0 ? level.CurrentAct : level.PrepareSettings.Act;
+            string areaKey = level.PrepareSettings.AreaResourceKey;
+            if (!string.Equals(areaKey, this._lastSavedAreaKey, StringComparison.Ordinal) ||
+                act != this._lastSavedAct)
+            {
+                SaveManager.SaveLevel(level);
+                this._lastSavedAreaKey = areaKey;
+                this._lastSavedAct = act;
             }
         }
 
@@ -187,5 +225,11 @@ namespace S2HD
 
         // Token: 0x04000465 RID: 1125
         private bool _optionsMenuShowing;
+
+        private string _lastSavedAreaKey;
+
+        private int _lastSavedAct = -1;
+
+        private bool _pauseAutosaved;
     }
 }

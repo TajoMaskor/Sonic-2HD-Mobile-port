@@ -38,6 +38,12 @@ namespace SonicOrca.SDL2
       private bool _showingCursor = true;
       private SDL.SDL_Event[] events = new SDL.SDL_Event[512 /*0x0200*/];
 
+      /// <summary>
+      /// Raised when Android moves the activity to the background (home
+      /// button, task switch, screen lock). Used to autosave the current level.
+      /// </summary>
+      public static event Action Backgrounded;
+
       public IntPtr WindowHandle => this._windowHandle;
 
       public Thread ContextThread { get; private set; }
@@ -306,6 +312,14 @@ namespace SonicOrca.SDL2
                   continue;
                 default:
                   continue;
+              }
+            case SDL.SDL_EventType.SDL_APP_WILLENTERBACKGROUND:
+            case SDL.SDL_EventType.SDL_APP_DIDENTERBACKGROUND:
+              {
+                Action backgrounded = SDL2WindowContext.Backgrounded;
+                if (backgrounded != null)
+                  backgrounded();
+                continue;
               }
             case SDL.SDL_EventType.SDL_KEYDOWN:
               if ((sdlEvent.key.keysym.mod & SDL.SDL_Keymod.KMOD_ALT) != SDL.SDL_Keymod.KMOD_NONE && sdlEvent.key.keysym.sym == SDL.SDL_Keycode.SDLK_F4)

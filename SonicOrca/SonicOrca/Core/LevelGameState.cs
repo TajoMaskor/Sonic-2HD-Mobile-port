@@ -26,6 +26,7 @@ namespace SonicOrca.Core
       private int _lastNotificationTickCount;
       private Vector2 _inputDirection;
       private bool _inputAction;
+      private bool _initialRingsApplied;
 
       public LevelPrepareSettings PrepareSettings { get; set; }
 
@@ -118,6 +119,14 @@ namespace SonicOrca.Core
         if (this.PrepareSettings.TimeTrial)
           this._level.Player.Lives = -1;
         this._level.Start();
+        // Ring count is not part of Level.Start (it resets the player), so a
+        // continued save restores it once, after the level has started.
+        if (!this._initialRingsApplied)
+        {
+          this._initialRingsApplied = true;
+          if (this.PrepareSettings.Rings > 0)
+            this._level.Player.CurrentRings = Math.Min(this.PrepareSettings.Rings, 999);
+        }
         this._draw = true;
       }
 
