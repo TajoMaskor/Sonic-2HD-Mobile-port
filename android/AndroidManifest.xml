@@ -13,7 +13,8 @@
 
     <application
         android:label="@string/app_name"
-        android:icon="@android:drawable/sym_def_app_icon"
+        android:icon="@drawable/s2hd_logo"
+        android:roundIcon="@drawable/s2hd_logo"
         android:allowBackup="false"
         android:supportsRtl="false"
         android:extractNativeLibs="true"

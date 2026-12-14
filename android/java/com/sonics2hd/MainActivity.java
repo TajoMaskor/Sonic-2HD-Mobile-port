@@ -16,6 +16,7 @@ import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.widget.RelativeLayout;
+import android.widget.ImageView;
 import android.widget.Toast;
 
 import org.libsdl.app.SDLActivity;
@@ -96,6 +97,7 @@ public class MainActivity extends SDLActivity {
             Log.e(TAG, "Failed to copy bundled game files", e);
         }
         attachTouchOverlay();
+        showLogoSplash();
     }
 
     @Override
@@ -221,8 +223,39 @@ public class MainActivity extends SDLActivity {
         });
     }
 
-    private void attachTouchOverlay() {
+    /**
+     * Brief logo splash on top of the SDL surface. It is a plain overlay view
+     * removed after a moment, so it cannot affect the fullscreen flags, the
+     * GL render loop or the save system.
+     */
+    private void showLogoSplash() {
         try {
+            if (mLayout == null) return;
+            int logoId = getResources().getIdentifier("s2hd_logo", "drawable", getPackageName());
+            if (logoId == 0) return;
+            final ImageView splash = new ImageView(this);
+            splash.setImageResource(logoId);
+            splash.setBackgroundColor(0xFF000000);
+            splash.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            splash.setLayoutParams(new RelativeLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            mLayout.addView(splash);
+            splash.bringToFront();
+            splash.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        ((ViewGroup) splash.getParent()).removeView(splash);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }, 1200);
+        } catch (Throwable t) {
+            Log.e(TAG, "Failed to show logo splash", t);
+        }
+    }
+
+    private void attachTouchOverlay() {        try {
             if (mLayout != null) {
                 TouchOverlayView overlay = new TouchOverlayView(this);
                 RelativeLayout.LayoutParams params = new RelativeLayout.LayoutParams(
